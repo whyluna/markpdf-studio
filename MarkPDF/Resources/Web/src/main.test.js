@@ -163,6 +163,30 @@ describe("图片粘贴失败上报", () => {
   });
 });
 
+// 表格渲染态链接：每个链接必须解析自己的 URL，不能按整个 Table widget 的位置查找
+// （修复前 posAtDOM 对 widget 内所有链接都返回表格边界，⌘点击被拦截却不发 openLink）
+describe("表格内 ⌘点击链接", () => {
+  it("点击第二行链接只打开第二行 URL", async () => {
+    const source = `| 论文 | 主线 |
+| --- | --- |
+| [Fiddler](https://arxiv.org/abs/2402.07033) | MoE |
+| [HybriMoE](https://arxiv.org/abs/2504.05897) | 调度 |
+
+正文`;
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: source },
+      selection: { anchor: source.length },
+    });
+    await vi.waitFor(() => expect(view.dom.querySelectorAll(".cm-table-widget .cm-link")).toHaveLength(2));
+
+    Bridge.notify.mockClear();
+    const links = view.dom.querySelectorAll(".cm-table-widget .cm-link");
+    links[1].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, metaKey: true }));
+
+    expect(Bridge.notify).toHaveBeenCalledWith("editor.openLink", { url: "https://arxiv.org/abs/2504.05897" });
+  });
+});
+
 // FR-AI.2：AI 助手编辑器动作的桥消息
 describe("AI 助手桥消息（getSelection / replaceSelection）", () => {
   const handler = (type) =>

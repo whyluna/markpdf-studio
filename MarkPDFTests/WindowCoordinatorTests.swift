@@ -239,6 +239,21 @@ final class WindowCoordinatorTests: XCTestCase {
   }
 
   @MainActor
+  func testReviveUsesRecordedStandaloneFile() {
+    let fixture = SessionFixture()
+    let coordinator = WindowCoordinator()
+    coordinator.snapshotStore = fixture.snapshotStore
+    coordinator.requestSceneCreation = { _ in }
+    let path = WindowCoordinator.normalize(outsideFile)
+    fixture.snapshotStore.state.openWindows = [.standaloneFile(path: path)]
+    fixture.snapshotStore.state.fileBookmarks[path] = Data([0x01])
+
+    coordinator.reviveWindowIfWindowless()
+
+    XCTAssertEqual(coordinator.takePendingRequest(), .restoreFile(path: path))
+  }
+
+  @MainActor
   func testReviveSkipsWhenWindowAlive() {
     let fixture = SessionFixture()
     let coordinator = WindowCoordinator()
@@ -277,6 +292,8 @@ final class WindowCoordinatorTests: XCTestCase {
     let neutral = WindowCoordinator.WindowRequest.restoreWorkspace(rootPath: nil).sceneRevivalURLs
     XCTAssertEqual(neutral?.count, 1)
     XCTAssertEqual(neutral?.first?.lastPathComponent, "Info.plist")
+    let fileRestore = WindowCoordinator.WindowRequest.restoreFile(path: outsideFile.path).sceneRevivalURLs
+    XCTAssertEqual(fileRestore?.first?.lastPathComponent, "Info.plist", "恢复文件走书签，不能再作为外部打开投递")
   }
 
   /// 接受「设为工作区」时新窗口仍在队列中：任务原地升级（不再多开一个窗口）
@@ -302,27 +319,33 @@ final class WindowCoordinatorTests: XCTestCase {
   func testUnregisterPublishesRemainingWorkspaceRoots() {
     let fixture = SessionFixture()
     let coordinator = WindowCoordinator()
-    var published: [[String]] = []
-    coordinator.onOpenWindowRootsChanged = { published.append($0) }
+    var published: [[WorkspaceSnapshotStore.OpenWindowState]] = []
+    coordinator.onOpenWindowsChanged = { published.append($0) }
     let windowA = fixture.makeSession(root: "/tmp/wsA")
     let windowB = fixture.makeSession(root: "/tmp/wsB")
     coordinator.register(windowA)
     coordinator.register(windowB)
 
     coordinator.unregister(windowA)
-    XCTAssertEqual(published.last, ["/tmp/wsB"], "关掉一个窗口后清单只剩另一个")
+    XCTAssertEqual(published.last, [.workspace(rootPath: "/tmp/wsB")], "关掉一个窗口后清单只剩另一个")
     coordinator.unregister(windowB)
     XCTAssertEqual(published.last, [], "零窗口写空清单 → 重新激活时回退「最后使用的工作区」")
   }
 
-  /// 单文件窗口无工作区根，不占清单位（沙盒授权随进程失效，初版不恢复）
+  /// 单文件窗口不参与工作区根路由，但必须按原窗口顺序进入完整恢复清单。
   @MainActor
-  func testFileOnlyWindowNotInWorkspaceRoots() {
+  func testFileOnlyWindowIncludedInOpenWindows() {
     let fixture = SessionFixture()
     let coordinator = WindowCoordinator()
     coordinator.register(fixture.makeSession(root: "/tmp/wsA"))
-    coordinator.register(fixture.makeSession(root: nil))
+    let fileWindow = fixture.makeSession(root: nil)
+    fileWindow.tabStore.open(url: outsideFile)
+    coordinator.register(fileWindow)
     XCTAssertEqual(coordinator.workspaceRoots(), ["/tmp/wsA"])
+    XCTAssertEqual(coordinator.openWindows(), [
+      .workspace(rootPath: "/tmp/wsA"),
+      .standaloneFile(path: WindowCoordinator.normalize(outsideFile)),
+    ])
   }
 
   /// 退出流程定格清单：⌘Q 的顺序是 willTerminate 写入完整清单 → 窗口逐个关闭，
@@ -331,18 +354,24 @@ final class WindowCoordinatorTests: XCTestCase {
   func testTerminationFreezesRootsAgainstWindowClosing() {
     let fixture = SessionFixture()
     let coordinator = WindowCoordinator()
-    var published: [[String]] = []
-    coordinator.onOpenWindowRootsChanged = { published.append($0) }
+    var published: [[WorkspaceSnapshotStore.OpenWindowState]] = []
+    coordinator.onOpenWindowsChanged = { published.append($0) }
     let windowA = fixture.makeSession(root: "/tmp/wsA")
     let windowB = fixture.makeSession(root: "/tmp/wsB")
     coordinator.register(windowA)
     coordinator.register(windowB)
 
     coordinator.prepareForTermination()
-    XCTAssertEqual(published.last, ["/tmp/wsA", "/tmp/wsB"], "退出时定格当时的全部窗口")
+    XCTAssertEqual(published.last, [
+      .workspace(rootPath: "/tmp/wsA"),
+      .workspace(rootPath: "/tmp/wsB"),
+    ], "退出时定格当时的全部窗口")
     coordinator.unregister(windowA)
     coordinator.unregister(windowB)
-    XCTAssertEqual(published.last, ["/tmp/wsA", "/tmp/wsB"], "退出过程中关窗不得改写清单")
+    XCTAssertEqual(published.last, [
+      .workspace(rootPath: "/tmp/wsA"),
+      .workspace(rootPath: "/tmp/wsB"),
+    ], "退出过程中关窗不得改写清单")
   }
 
   /// 窗口 session 工装：共享快照存储 + 内存密钥 + 临时全局会话目录（不碰用户真实数据）

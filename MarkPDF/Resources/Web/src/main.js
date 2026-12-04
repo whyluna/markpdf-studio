@@ -579,10 +579,11 @@ view.dom.addEventListener(
     if (!e.metaKey) return;
     const linkEl = e.target.closest(".cm-link");
     if (!linkEl) return;
+    // 表格是整体替换 widget，内部每个链接的 posAtDOM 相同；URL 由 TableWidget 片段直接携带
+    const url = linkEl.dataset.linkUrl ?? findLinkURLAt(view.posAtDOM(linkEl));
+    if (!url) return;
     e.preventDefault();
     e.stopPropagation();
-    const url = findLinkURLAt(view.posAtDOM(linkEl));
-    if (!url) return;
     // 文内锚点（#标题）：按 GitHub slug 匹配标题并滚动（目录跳转）
     if (url.startsWith("#")) {
       const line = matchHeadingLine(url.slice(1), collectOutline());

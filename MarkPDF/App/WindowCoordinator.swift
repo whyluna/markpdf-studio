@@ -16,6 +16,8 @@ final class WindowCoordinator: ObservableObject {
     case restoreWorkspace(rootPath: String?)
     /// 仅打开单个文件（无工作区，侧栏空态）
     case file(URL)
+    /// 从安全作用域书签恢复上次开着的独立单文件窗口
+    case restoreFile(path: String)
     /// 打开工作区并在其中打开该文件（外部打开后接受「设为工作区」）
     case workspaceWithFile(root: URL, file: URL)
 
@@ -30,6 +32,9 @@ final class WindowCoordinator: ObservableObject {
       case .workspaceWithFile(_, let file): return [file]
       case .restoreWorkspace(let rootPath):
         if let rootPath { return [URL(fileURLWithPath: rootPath)] }
+        return [Bundle.main.bundleURL.appendingPathComponent("Contents/Info.plist")]
+      case .restoreFile:
+        // 不能用待恢复文件驱动场景：onOpenURL 会把它当新外部打开再路由一次。
         return [Bundle.main.bundleURL.appendingPathComponent("Contents/Info.plist")]
       }
     }
@@ -58,8 +63,8 @@ final class WindowCoordinator: ObservableObject {
   /// 零活窗时的外部打开（odoc）仍可靠它开窗；万一已失效由 requestWindow
   /// 的滞留探测兜底转发
   var openNewWindow: (() -> Void)?
-  /// 活窗工作区清单变化回调（关窗/开窗即落盘；App 层接线到快照存储）
-  var onOpenWindowRootsChanged: (([String]) -> Void)?
+  /// 活窗清单变化回调（工作区 + 独立文件；关窗/开窗即落盘）
+  var onOpenWindowsChanged: (([WorkspaceSnapshotStore.OpenWindowState]) -> Void)?
   /// 启动恢复的快照存储（App 层接线；零活窗复活时取应恢复的工作区清单）
   var snapshotStore: WorkspaceSnapshotStore?
   /// 场景复活原语（App 层接线为「向 SwiftUI 内部委托转发 open 事件」）：
@@ -81,7 +86,7 @@ final class WindowCoordinator: ObservableObject {
 
   /// 登记窗口 session（幂等）；返回是否首个窗口（首窗负责启动恢复与外部打开接线）。
   /// 已登记过的 session 一律返回 false——onAppear 可能多次触发，返回 true 会让
-  /// 首窗启动编排重放（restoreWorkspaceWindows 再跑一遍，重复开出一批工作区窗口）
+  /// 首窗启动编排重放（restoreWindows 再跑一遍会重复开出上次的一批窗口）
   @discardableResult
   func register(_ session: WindowSession) -> Bool {
     guard !sessions.contains(where: { $0 === session }) else { return false }
@@ -97,7 +102,7 @@ final class WindowCoordinator: ObservableObject {
     // 关窗即更新清单（点 × 不是退出：进程仍活着，点 Dock 图标重开窗口时
     // 读的是磁盘清单——只在退出时采集会让它停在上一次退出的旧状态，
     // 把早已关掉的工作区又开回来，实测）
-    publishOpenWindowRoots()
+    publishOpenWindows()
     // 最后一个窗口关闭：清掉待领任务（滞留任务会被日后无关的新窗领走，
     // 开出用户没点过的工作区）。openNewWindow 动作保留（见属性注释）——
     // 零活窗时 Finder 双击文件仍要能开窗
@@ -106,20 +111,31 @@ final class WindowCoordinator: ObservableObject {
     }
   }
 
-  /// 工作区根清单落盘（退出流程中不动，见 isTerminating）
-  func publishOpenWindowRoots() {
+  /// 全部活窗清单落盘（退出流程中不动，见 isTerminating）
+  func publishOpenWindows() {
     guard !isTerminating else { return }
-    onOpenWindowRootsChanged?(workspaceRoots())
+    onOpenWindowsChanged?(openWindows())
   }
 
-  /// 当前活窗的工作区根（顺序即窗口顺序；单文件窗口无根，不占位）
+  /// 当前活窗的工作区根（路由与旧格式兼容用）
   func workspaceRoots() -> [String] {
     sessions.compactMap { $0.stateStore.currentRootPath }
   }
 
+  /// 当前活窗的恢复项（按窗口顺序）；空白单文件窗口没有可恢复内容，不占位。
+  func openWindows() -> [WorkspaceSnapshotStore.OpenWindowState] {
+    sessions.compactMap { session in
+      if let rootPath = session.stateStore.currentRootPath {
+        return .workspace(rootPath: rootPath)
+      }
+      guard let file = session.tabStore.activeGroup.activeTab?.url else { return nil }
+      return .standaloneFile(path: Self.normalize(file))
+    }
+  }
+
   /// 退出前兜底：定格窗口清单（此后关窗不再改写）+ 逐窗口落盘
   func prepareForTermination() {
-    onOpenWindowRootsChanged?(workspaceRoots())
+    onOpenWindowsChanged?(openWindows())
     isTerminating = true
     flushAll()
   }
@@ -180,17 +196,30 @@ final class WindowCoordinator: ObservableObject {
 
   // MARK: - 零活窗复活（B1）
 
+  /// 持久化恢复项 → 新窗口任务（首窗与后续窗口共用同一映射）
+  nonisolated static func restoreRequest(
+    for window: WorkspaceSnapshotStore.OpenWindowState
+  ) -> WindowRequest {
+    switch window {
+    case .workspace(let rootPath): return .restoreWorkspace(rootPath: rootPath)
+    case .standaloneFile(let path): return .restoreFile(path: path)
+    }
+  }
+
   /// 无活窗时补窗：后台/隐藏启动抑制了 SwiftUI 初始建窗，或全部关窗后点 Dock。
-  /// 与冷启动首窗同一套恢复编排：首个工作区就地恢复，其余各开一窗
-  ///（清单为空走「最后工作区」路径）。多路探测（激活/reopen）并发到达时
-  /// 只入队一次（didQueueRevival），防开出一排重复窗口
+  /// 与冷启动首窗同一套恢复编排（清单为空走「最后工作区」路径）。
+  /// 多路探测并发到达时只入队一次，防开出一排重复窗口。
   func reviveWindowIfWindowless() {
     guard sessions.isEmpty, !didQueueRevival else { return }
     didQueueRevival = true
-    let roots = snapshotStore?.workspaceRootsToRestore() ?? []
-    requestWindow(.restoreWorkspace(rootPath: roots.first))
-    for root in roots.dropFirst() {
-      requestWindow(.restoreWorkspace(rootPath: root))
+    let windows = snapshotStore?.windowsToRestore() ?? []
+    guard let first = windows.first else {
+      requestWindow(.restoreWorkspace(rootPath: nil))
+      return
+    }
+    requestWindow(Self.restoreRequest(for: first))
+    for window in windows.dropFirst() {
+      requestWindow(Self.restoreRequest(for: window))
     }
   }
 

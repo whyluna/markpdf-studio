@@ -39,6 +39,8 @@ final class WorkspaceStateStoreTests: XCTestCase {
     state.bookmarks[oldPath] = Data("bm".utf8)
     state.lastRootPath = oldPath
     state.openWindowRoots = [oldPath, "/ws/other"]
+    state.openWindows = [.workspace(rootPath: oldPath), .standaloneFile(path: "\(oldPath)/loose.md")]
+    state.fileBookmarks = ["\(oldPath)/loose.md": Data("file-bm".utf8)]
     state.cursorLines = ["\(oldPath)/a.md": 7, "/ws/other/b.md": 3]
 
     WorkspaceStateStore.migrateRootSlot(&state, from: oldPath, to: newPath)
@@ -51,6 +53,10 @@ final class WorkspaceStateStoreTests: XCTestCase {
     XCTAssertNil(state.bookmarks[oldPath])
     XCTAssertEqual(state.lastRootPath, newPath)
     XCTAssertEqual(state.openWindowRoots, [newPath, "/ws/other"])
+    XCTAssertEqual(state.openWindows, [
+      .workspace(rootPath: newPath), .standaloneFile(path: "\(newPath)/loose.md"),
+    ])
+    XCTAssertEqual(state.fileBookmarks, ["\(newPath)/loose.md": Data("file-bm".utf8)])
     XCTAssertEqual(state.cursorLines, ["\(newPath)/a.md": 7, "/ws/other/b.md": 3])
   }
 
@@ -302,6 +308,28 @@ final class WorkspaceStateStoreTests: XCTestCase {
     store.flush()
     let reopened = WorkspaceSnapshotStore(defaults: defaults)
     XCTAssertEqual(reopened.state.openWindowRoots, ["/a", "/b"])
+  }
+
+  /// 独立单文件窗口必须随重启恢复：保存文件书签，重开快照后解析回同一个文件。
+  /// 旧实现只记录 openWindowRoots，本场景会错误回退到更早的工作区。
+  @MainActor
+  func testStandaloneFileWindowRoundTrip() throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("StandaloneRestore-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = directory.appendingPathComponent("最近笔记.md")
+    try "内容".write(to: file, atomically: true, encoding: .utf8)
+    let path = WindowCoordinator.normalize(file)
+
+    let store = WorkspaceSnapshotStore(defaults: defaults)
+    store.recordOpenWindows([.standaloneFile(path: path)])
+    store.flush()
+
+    let reopened = WorkspaceSnapshotStore(defaults: defaults)
+    XCTAssertEqual(reopened.windowsToRestore(), [.standaloneFile(path: path)])
+    let restored = WorkspaceStateStore(snapshotStore: reopened).restoreStandaloneFile(path: path)
+    XCTAssertEqual(restored.map(WindowCoordinator.normalize), path)
   }
 
   @MainActor

@@ -629,7 +629,10 @@ class TableWidget extends WidgetType {
         if (seg.marks.includes("s")) el.style.textDecoration = "line-through";
         if (seg.marks.includes("c")) el.classList.add("cm-inline-code");
         // classList.add 累加：单元格同时是 code+link 时两类都要保留（className 二次赋值会覆盖）
-        if (seg.marks.includes("a")) el.classList.add("cm-link");
+        if (seg.marks.includes("a")) {
+          el.classList.add("cm-link");
+          if (seg.url) el.dataset.linkUrl = seg.url;
+        }
         if (seg.hl) el.classList.add("cm-highlight");
         cellEl.appendChild(el);
       }
@@ -844,25 +847,34 @@ const headingClass = {
 // 全文档扫描又把表格整体排除——此前单元格内公式只能显示源码，P1-3 补齐）
 function cellSegments(state, cell) {
   const segs = [];
-  const emit = (f, t, marks) => {
-    if (f < t) segs.push({ from: f, to: t, text: state.doc.sliceString(f, t), marks });
+  const emit = (f, t, marks, linkURL = null) => {
+    if (f >= t) return;
+    const seg = { from: f, to: t, text: state.doc.sliceString(f, t), marks };
+    if (linkURL) seg.url = linkURL;
+    segs.push(seg);
   };
   const SKIP = new Set(["EmphasisMark", "CodeMark", "StrikethroughMark", "LinkMark", "URL"]);
-  const walk = (node, marks) => {
+  const walk = (node, marks, linkURL = null) => {
     if (SKIP.has(node.name)) return;
     let m = marks;
     if (node.name === "StrongEmphasis") m += "b";
     else if (node.name === "Emphasis") m += "i";
     else if (node.name === "Strikethrough") m += "s";
     else if (node.name === "InlineCode") m += "c";
-    else if (node.name === "Link") m += "a";
+    else if (node.name === "Link") {
+      m += "a";
+      // 表格整体替换后，内部 DOM 无法各自 posAtDOM 回源码；直接携带该 Link 的 URL
+      for (let c = node.firstChild; c; c = c.nextSibling) {
+        if (c.name === "URL") linkURL = state.doc.sliceString(c.from, c.to);
+      }
+    }
     let pos = node.from;
     for (let c = node.firstChild; c; c = c.nextSibling) {
-      emit(pos, c.from, m); // 命名节点之间的间隙是纯文本
-      walk(c, m);
+      emit(pos, c.from, m, linkURL); // 命名节点之间的间隙是纯文本
+      walk(c, m, linkURL);
       pos = c.to;
     }
-    emit(pos, node.to, m);
+    emit(pos, node.to, m, linkURL);
   };
   let pos = cell.from;
   for (let c = cell.firstChild; c; c = c.nextSibling) {
@@ -900,6 +912,7 @@ function splitCellRanges(segs, text, base) {
       const t = Math.min(s.to, to);
       if (f >= t) continue;
       const out = { text: s.text.slice(f - s.from, t - s.from), marks: s.marks };
+      if (s.url) out.url = s.url;
       if (hl) out.hl = true;
       result.push(out);
     }

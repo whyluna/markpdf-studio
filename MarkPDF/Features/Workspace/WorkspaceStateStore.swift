@@ -22,8 +22,9 @@ final class WorkspaceStateStore: ObservableObject {
   /// 路过事件会以 nil root 触发 workspaceDidChange，必须把 currentRootPath 保住房瞬态打回
   /// nil——否则该窗口期内外部打开路由误判异根，开多余裸窗/弹「设为工作区」）
   private var pendingRestorePath: String?
-  /// 恢复时取得的安全作用域资源（保持访问至进程结束，否则工作区授权失效）
+  /// 恢复时取得的安全作用域资源（保持访问至进程结束，否则授权失效）
   private var accessedRootURL: URL?
+  private var accessedFileURLs: [URL] = []
 
   /// 多窗口共享快照存储注入（App 级唯一实例）
   init(snapshotStore: WorkspaceSnapshotStore) {
@@ -173,6 +174,24 @@ final class WorkspaceStateStore: ObservableObject {
     workspaceStore.isAIAssistantPresented = ws?.aiAssistantVisible ?? false
   }
 
+  /// 恢复独立单文件窗口：Finder 的一次性文件授权不跨进程，使用退出时保存的文件书签。
+  /// 访问权与工作区一样保持到进程结束；返回解析后的 URL（文件被移动时由书签追踪）。
+  func restoreStandaloneFile(path: String) -> URL? {
+    guard let bookmark = store.state.fileBookmarks[path] else { return nil }
+    var isStale = false
+    guard let url = try? URL(
+      resolvingBookmarkData: bookmark,
+      options: .withSecurityScope,
+      relativeTo: nil,
+      bookmarkDataIsStale: &isStale
+    ), url.startAccessingSecurityScopedResource() else {
+      Logger.workspace.error("单文件 bookmark 恢复失败（授权失效或文件已移动）: \(path, privacy: .public)")
+      return nil
+    }
+    accessedFileURLs.append(url)
+    return url
+  }
+
   // MARK: - 切换工作区
 
   /// 切换工作区（⌘O 打开新文件夹）：旧现场已随 tabsDidChange 增量入槽 →
@@ -227,6 +246,17 @@ final class WorkspaceStateStore: ObservableObject {
       state.lastRootPath = newPath
     }
     state.openWindowRoots = state.openWindowRoots.map(shifted)
+    state.openWindows = state.openWindows?.map { window in
+      switch window {
+      case .workspace(let rootPath): return .workspace(rootPath: shifted(rootPath))
+      case .standaloneFile(let path): return .standaloneFile(path: shifted(path))
+      }
+    }
+    var fileBookmarks: [String: Data] = [:]
+    for (path, bookmark) in state.fileBookmarks {
+      fileBookmarks[shifted(path)] = bookmark
+    }
+    state.fileBookmarks = fileBookmarks
     var cursorLines: [String: Int] = [:]
     for (path, line) in state.cursorLines {
       cursorLines[shifted(path)] = line

@@ -70,6 +70,8 @@ final class WindowSession: ObservableObject, Identifiable {
       restoreWorkspace(rootPath: rootPath)
     case .file(let file):
       tabStore.open(url: file)
+    case .restoreFile(let path):
+      restoreStandaloneFile(path: path)
     case .workspaceWithFile(let root, let file):
       openWorkspaceInPlace(root)
       tabStore.open(url: file)
@@ -81,6 +83,12 @@ final class WindowSession: ObservableObject, Identifiable {
   func restoreWorkspace(rootPath: String?) {
     stateStore.restoreWorkspace(into: workspaceStore, rootPath: rootPath)
     stateStore.restoreTabs(into: tabStore)
+  }
+
+  /// 恢复独立文件（无工作区）；书签失效时保留空窗，不回退打开无关旧工作区。
+  func restoreStandaloneFile(path: String) {
+    guard let url = stateStore.restoreStandaloneFile(path: path) else { return }
+    tabStore.open(url: url)
   }
 
   // MARK: - 跨 store 接线（原 ContentView.onAppear；每窗口一次）
@@ -131,6 +139,8 @@ final class WindowSession: ObservableObject, Identifiable {
     tabStore.onStructureChange = { [weak self] in
       guard let self else { return }
       self.stateStore.tabsDidChange(groups: self.tabStore.groups, activeGroupID: self.tabStore.activeGroupID)
+      // 独立文件没有工作区事件，标签变化也要更新窗口恢复清单与文件书签
+      self.coordinator?.publishOpenWindows()
       // 文件树高亮始终跟随当前激活标签（打开新文件 / 切换标签 / 切换分栏组统一入口）
       let activeURL = self.tabStore.activeGroup.activeTab?.url
       self.workspaceStore.selection = activeURL.flatMap { self.workspaceStore.node(for: $0) }
@@ -163,7 +173,7 @@ final class WindowSession: ObservableObject, Identifiable {
       // AI 会话随工作区载入/落盘（同根幂等；root 为扫描完成后异步赋值，届时再触发）
       self.aiChatStore.workspaceDidChange(root: self.workspaceStore.root?.id)
       // 窗口清单跟随（开窗/切工作区即落盘；同值跳过，折叠态等路过事件无开销）
-      self.coordinator?.publishOpenWindowRoots()
+      self.coordinator?.publishOpenWindows()
     }
     // 反向链接（FR-5.4）：仅 md 文件集合实际变化（新增/删除/重命名/外部变更）后重扫，新引用 5s 内出现
     workspaceStore.onMarkdownFilesChange = { [weak self] in

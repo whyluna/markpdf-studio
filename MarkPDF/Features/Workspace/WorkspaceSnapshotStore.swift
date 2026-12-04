@@ -11,6 +11,12 @@ final class WorkspaceSnapshotStore: ObservableObject {
     var kind: String
   }
 
+  /// 退出时一个窗口的恢复项：工作区或独立单文件窗口
+  enum OpenWindowState: Codable, Equatable {
+    case workspace(rootPath: String)
+    case standaloneFile(path: String)
+  }
+
   /// 单个工作区的现场（标签组 + 折叠态）
   struct WorkspaceSnapshot: Codable, Equatable {
     var collapsedFolders: [String] = []
@@ -29,8 +35,12 @@ final class WorkspaceSnapshotStore: ObservableObject {
     var bookmarks: [String: Data] = [:]
     /// 最后使用的工作区路径（槽位 key，v2 新增）
     var lastRootPath: String? = nil
-    /// 退出时开着的工作区窗口（按窗口顺序；重启逐个恢复，v1.5）
+    /// 退出时开着的工作区窗口（旧格式；新快照仍写入供向后兼容）
     var openWindowRoots: [String] = []
+    /// 退出时开着的全部窗口（含独立单文件；nil = 旧快照尚未记录）
+    var openWindows: [OpenWindowState]? = nil
+    /// 独立文件路径 -> security-scoped bookmark（文件本身的 Finder 授权不跨进程）
+    var fileBookmarks: [String: Data] = [:]
     /// 各工作区现场（按根路径分槽，v2 新增）
     var workspaces: [String: WorkspaceSnapshot] = [:]
     /// md 文件路径 -> 上次光标行（1 起；按文件路径 key，天然跨工作区共享）
@@ -48,6 +58,8 @@ final class WorkspaceSnapshotStore: ObservableObject {
       bookmarks = try container.decodeIfPresent([String: Data].self, forKey: .bookmarks) ?? [:]
       lastRootPath = try container.decodeIfPresent(String.self, forKey: .lastRootPath)
       openWindowRoots = try container.decodeIfPresent([String].self, forKey: .openWindowRoots) ?? []
+      openWindows = try container.decodeIfPresent([OpenWindowState].self, forKey: .openWindows)
+      fileBookmarks = try container.decodeIfPresent([String: Data].self, forKey: .fileBookmarks) ?? [:]
       workspaces = try container.decodeIfPresent([String: WorkspaceSnapshot].self, forKey: .workspaces) ?? [:]
       cursorLines = try container.decodeIfPresent([String: Int].self, forKey: .cursorLines) ?? [:]
       collapsedFolders = try container.decodeIfPresent([String].self, forKey: .collapsedFolders) ?? []
@@ -91,15 +103,52 @@ final class WorkspaceSnapshotStore: ObservableObject {
     }
   }
 
-  /// 记录当前开着的工作区窗口（开窗/关窗/退出即采集，重启逐个恢复）；同值跳过免无谓落盘
-  func recordOpenWindowRoots(_ roots: [String]) {
-    guard state.openWindowRoots != roots else { return }
-    state.openWindowRoots = roots
+  /// 记录当前开着的全部窗口，并为独立文件保存安全作用域书签。
+  /// 旧版只记工作区根，导致最后只开过单文件时重启却回退到更早的工作区。
+  func recordOpenWindows(_ windows: [OpenWindowState]) {
+    var next = state
+    next.openWindows = windows
+    next.openWindowRoots = windows.compactMap { window in
+      if case .workspace(let rootPath) = window { return rootPath }
+      return nil
+    }
+    for case .standaloneFile(let path) in windows where next.fileBookmarks[path] == nil {
+      let url = URL(fileURLWithPath: path)
+      next.fileBookmarks[path] = try? url.bookmarkData(
+        options: .withSecurityScope,
+        includingResourceValuesForKeys: nil,
+        relativeTo: nil
+      )
+    }
+    guard next != state else { return }
+    state = next
     schedulePersist()
   }
 
-  /// 启动应恢复的工作区列表（v1.5）：优先上次开着的窗口，
-  /// 空列表回退最后工作区（旧快照兼容）；只保留仍有书签的（授权失效的开不了）
+  /// 旧调用/旧测试入口：只记录工作区窗口
+  func recordOpenWindowRoots(_ roots: [String]) {
+    recordOpenWindows(roots.map { .workspace(rootPath: $0) })
+  }
+
+  /// 启动应恢复的完整窗口清单；旧快照没有 openWindows 时沿用原工作区恢复逻辑。
+  /// 只保留仍有对应书签的项目，同一工作区/文件不重复开窗。
+  func windowsToRestore() -> [OpenWindowState] {
+    if let openWindows = state.openWindows, !openWindows.isEmpty {
+      var seen = Set<String>()
+      return openWindows.filter { window in
+        switch window {
+        case .workspace(let rootPath):
+          return state.bookmarks[rootPath] != nil && seen.insert("w:" + rootPath).inserted
+        case .standaloneFile(let path):
+          return state.fileBookmarks[path] != nil && seen.insert("f:" + path).inserted
+        }
+      }
+    }
+    return workspaceRootsToRestore().map { .workspace(rootPath: $0) }
+  }
+
+  /// 启动应恢复的工作区列表（旧格式兼容）：优先上次开着的窗口，
+  /// 空列表回退最后工作区；只保留仍有书签的（授权失效的开不了）
   func workspaceRootsToRestore() -> [String] {
     Self.rootsToRestore(openWindowRoots: state.openWindowRoots, lastRootPath: state.lastRootPath, bookmarks: state.bookmarks)
   }

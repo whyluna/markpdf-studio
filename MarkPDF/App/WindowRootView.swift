@@ -59,7 +59,7 @@ struct WindowRootView: View {
           // 换挂到别的窗口前先摘旧 observer（旧窗关闭不得对本 session 再 flush/unregister）
           accessor.removeCloseObserver()
           session.window = window
-          // 关闭系统窗口恢复：现场恢复由应用自身的快照体系负责（restoreWorkspaceWindows），
+          // 关闭系统窗口恢复：现场恢复由应用自身的快照体系负责（restoreWindows），
           // 系统恢复会在启动时额外重建上次的窗口（冷启动双击文件会凭空多出空窗口）
           window.isRestorable = false
           // 关窗即落盘本窗现场并注销（红钮关窗后 ⌘Q 时视图已销毁，无人接收）。
@@ -86,24 +86,27 @@ struct WindowRootView: View {
       return
     }
     guard isFirst else { return }
-    // 首窗启动编排（v1.5）：冷启动由 Finder 外部打开唤起（队列里有待路由文件）→
-    // 跳过工作区恢复（侧栏空态、标签只放外部文件）；否则恢复上次开着的全部工作区窗口
+    // 首窗启动编排：冷启动由 Finder 外部打开唤起（队列里有待路由文件）→
+    // 跳过现场恢复；否则恢复上次开着的全部工作区与独立文件窗口
     if !externalOpen.hasPendingExternalOpen {
-      restoreWorkspaceWindows()
+      restoreWindows()
     }
     // Finder 直接打开文件（授权已建立、标签现场已恢复后才放行队列）
     wireExternalOpen()
     externalOpen.markReady()
   }
 
-  /// 恢复上次开着的工作区窗口：首个在本窗，其余各开一窗（单文件窗口因沙盒授权
-  /// 随进程失效，初版不恢复——需文件书签，登记 v2）。
-  /// 清单为空时以 nil 恢复：走「最后工作区 / v1 旧单书签」路径，并照常恢复标签现场
-  private func restoreWorkspaceWindows() {
-    let roots = snapshotStore.workspaceRootsToRestore()
-    session.restoreWorkspace(rootPath: roots.first)
-    for root in roots.dropFirst() {
-      coordinator.requestWindow(.restoreWorkspace(rootPath: root))
+  /// 恢复上次开着的窗口：首个在本窗，其余各开一窗；独立文件经书签重建授权。
+  /// 清单为空时以 nil 恢复：走「最后工作区 / v1 旧单书签」路径，并照常恢复标签现场。
+  private func restoreWindows() {
+    let windows = snapshotStore.windowsToRestore()
+    guard let first = windows.first else {
+      session.restoreWorkspace(rootPath: nil)
+      return
+    }
+    session.apply(WindowCoordinator.restoreRequest(for: first))
+    for window in windows.dropFirst() {
+      coordinator.requestWindow(WindowCoordinator.restoreRequest(for: window))
     }
   }
 
