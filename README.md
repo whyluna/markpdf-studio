@@ -34,13 +34,13 @@ MarkPDF 把通常分散在阅读器、Markdown 编辑器和 AI 对话框里的�
 | **AI 配置** | 6 家 Provider（OpenAI / DeepSeek / Kimi / Qwen / Gemini / Claude）+ 自定义 OpenAI 兼容 / Anthropic 端点 · 一个 Provider 多模型、逐模型配置上下文窗口 · 翻译与助手独立选型 · Key 存 App 沙盒容器 · 连接测试 |
 | **双向关联** | PDF 选字 ⇧⌘C 复制为带回链引用块 · md 中 ⌘+点击回链跳回 PDF 对应页 · 反向链接面板 |
 | **效率** | ⌘P 快速打开 · ⌘⇧F 全文搜索（md + PDF）· ⌘O 命令面板（支持拼音首字母）· 标签页 / 左右分栏 · 收藏夹与最近打开 · 中英双语界面 · Finder 直接打开 md/PDF、可设为系统默认应用 |
-| **多窗口** | 每个工作区一个窗口，文件树/标签/标注/AI 会话彼此隔离；外部打开的无关文件独立开窗，不污染现有工作区；已打开的工作区或文件聚焦已有窗口；退出时开着的工作区下次启动逐个恢复 |
+| **多窗口** | 每个工作区一个窗口，文件树/标签/标注/AI 会话彼此隔离；外部打开的无关文件独立开窗，不污染现有工作区；已打开的工作区或文件聚焦已有窗口；退出时开着的工作区与独立文件窗口下次启动逐个恢复 |
 
 ## 下载安装
 
 - **要求**：macOS 15 Sequoia 及以上（Apple Silicon / Intel）
-- 下载 [**MarkPDF-1.0.6.dmg**](https://github.com/whyluna/markpdf-studio/releases/download/v1.0.6/MarkPDF-1.0.6.dmg)，打开后把 MarkPDF.app 拖入 Applications（后续版本见 [Releases](https://github.com/whyluna/markpdf-studio/releases)）
-- **SHA-256**：`727426b14650a9f025f99f5dd600f319e7618fbbf0859ad7a4ceecfd3b75821b`（通用二进制：`arm64 + x86_64`）
+- 下载 [**MarkPDF-1.0.7.dmg**](https://github.com/whyluna/markpdf-studio/releases/download/v1.0.7/MarkPDF-1.0.7.dmg)，打开后把 MarkPDF.app 拖入 Applications（后续版本见 [Releases](https://github.com/whyluna/markpdf-studio/releases)）
+- **SHA-256**：`3e43917703cf5eddb4a0d9b2a9c566dc97d0af08c63158ae8f5299404a16a4d1`（通用二进制：`arm64 + x86_64`）
 - **首次打开请右键点击图标 →「打开」**（当前未购买 Apple Developer ID 签名，Gatekeeper 提示「无法验证开发者」属正常现象，仅需首次操作一次）
 
 ## 快速上手
