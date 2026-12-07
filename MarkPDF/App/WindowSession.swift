@@ -64,6 +64,8 @@ final class WindowSession: ObservableObject, Identifiable {
   /// 执行新窗口的初始任务（工作区 / 恢复 / 单文件 / 工作区+文件）
   func apply(_ request: WindowCoordinator.WindowRequest) {
     switch request {
+    case .empty:
+      break
     case .workspace(let folder):
       openWorkspaceInPlace(folder)
     case .restoreWorkspace(let rootPath):

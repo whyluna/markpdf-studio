@@ -120,10 +120,9 @@ final class WorkspaceStateStore: ObservableObject {
 
   // MARK: - 启动恢复
 
-  /// 恢复标签组与激活状态（当前工作区槽位的现场；一般在 restoreWorkspace 之后调用，
-  /// 授权失败时回退 lastRootPath，保持与 v1「无工作区也恢复标签」一致的行为）
+  /// 只从已取得访问权的当前工作区恢复标签组与激活状态。
   func restoreTabs(into tabStore: TabStore) {
-    guard let rootPath = currentRootPath ?? store.state.lastRootPath,
+    guard let rootPath = currentRootPath,
       let ws = store.state.workspaces[rootPath] else { return }
     tabStore.restore(
       tabStates: ws.groups,
@@ -146,6 +145,10 @@ final class WorkspaceStateStore: ObservableObject {
       bookmarkDataIsStale: &isStale
     ), url.startAccessingSecurityScopedResource() else {
       Logger.workspace.error("工作区 bookmark 恢复失败（授权失效或文件夹已移动）")
+      return
+    }
+    guard !Self.isInTrash(url), (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
+      url.stopAccessingSecurityScopedResource()
       return
     }
     // 不调用 stopAccessing：访问权需保持到进程结束（扫描/监听/文件操作都依赖它）
@@ -188,8 +191,26 @@ final class WorkspaceStateStore: ObservableObject {
       Logger.workspace.error("单文件 bookmark 恢复失败（授权失效或文件已移动）: \(path, privacy: .public)")
       return nil
     }
+    guard !Self.isInTrash(url), (try? url.checkResourceIsReachable()) == true else {
+      url.stopAccessingSecurityScopedResource()
+      return nil
+    }
     accessedFileURLs.append(url)
     return url
+  }
+
+  /// 书签会跟随移到废纸篓的项目；自动恢复时须以解析后的 URL 判定。
+  nonisolated static func isInTrash(_ url: URL) -> Bool {
+    // 沙盒的 homeDirectory 可能指向容器。这里用当前用户的主目录，
+    // 即使系统无法查询废纸篓目录，也能识别主宗卷上的路径。
+    if let home = NSHomeDirectoryForUser(NSUserName()),
+      url.isWithinWorkspace(rootPath: URL(fileURLWithPath: home).appendingPathComponent(".Trash").path)
+    {
+      return true
+    }
+    var relationship: FileManager.URLRelationship = .other
+    try? FileManager.default.getRelationship(&relationship, of: .trashDirectory, in: .userDomainMask, toItemAt: url)
+    return relationship == .contains || relationship == .same
   }
 
   // MARK: - 切换工作区
@@ -246,12 +267,14 @@ final class WorkspaceStateStore: ObservableObject {
       state.lastRootPath = newPath
     }
     state.openWindowRoots = state.openWindowRoots.map(shifted)
-    state.openWindows = state.openWindows?.map { window in
+    func shiftedWindow(_ window: WorkspaceSnapshotStore.OpenWindowState) -> WorkspaceSnapshotStore.OpenWindowState {
       switch window {
       case .workspace(let rootPath): return .workspace(rootPath: shifted(rootPath))
       case .standaloneFile(let path): return .standaloneFile(path: shifted(path))
       }
     }
+    state.openWindows = state.openWindows?.map(shiftedWindow)
+    state.lastClosedWindow = state.lastClosedWindow.map(shiftedWindow)
     var fileBookmarks: [String: Data] = [:]
     for (path, bookmark) in state.fileBookmarks {
       fileBookmarks[shifted(path)] = bookmark

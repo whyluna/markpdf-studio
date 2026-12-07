@@ -39,6 +39,8 @@ final class WorkspaceSnapshotStore: ObservableObject {
     var openWindowRoots: [String] = []
     /// 退出时开着的全部窗口（含独立单文件；nil = 旧快照尚未记录）
     var openWindows: [OpenWindowState]? = nil
+    /// 点 × 关掉最后一个窗口后，从 App 图标重新打开时使用。
+    var lastClosedWindow: OpenWindowState? = nil
     /// 独立文件路径 -> security-scoped bookmark（文件本身的 Finder 授权不跨进程）
     var fileBookmarks: [String: Data] = [:]
     /// 各工作区现场（按根路径分槽，v2 新增）
@@ -59,6 +61,7 @@ final class WorkspaceSnapshotStore: ObservableObject {
       lastRootPath = try container.decodeIfPresent(String.self, forKey: .lastRootPath)
       openWindowRoots = try container.decodeIfPresent([String].self, forKey: .openWindowRoots) ?? []
       openWindows = try container.decodeIfPresent([OpenWindowState].self, forKey: .openWindows)
+      lastClosedWindow = try container.decodeIfPresent(OpenWindowState.self, forKey: .lastClosedWindow)
       fileBookmarks = try container.decodeIfPresent([String: Data].self, forKey: .fileBookmarks) ?? [:]
       workspaces = try container.decodeIfPresent([String: WorkspaceSnapshot].self, forKey: .workspaces) ?? [:]
       cursorLines = try container.decodeIfPresent([String: Int].self, forKey: .cursorLines) ?? [:]
@@ -105,14 +108,16 @@ final class WorkspaceSnapshotStore: ObservableObject {
 
   /// 记录当前开着的全部窗口，并为独立文件保存安全作用域书签。
   /// 旧版只记工作区根，导致最后只开过单文件时重启却回退到更早的工作区。
-  func recordOpenWindows(_ windows: [OpenWindowState]) {
+  func recordOpenWindows(_ windows: [OpenWindowState], lastClosedWindow: OpenWindowState? = nil) {
     var next = state
     next.openWindows = windows
+    next.lastClosedWindow = windows.isEmpty ? lastClosedWindow : nil
     next.openWindowRoots = windows.compactMap { window in
       if case .workspace(let rootPath) = window { return rootPath }
       return nil
     }
-    for case .standaloneFile(let path) in windows where next.fileBookmarks[path] == nil {
+    let candidates = windows + [next.lastClosedWindow].compactMap { $0 }
+    for case .standaloneFile(let path) in candidates where next.fileBookmarks[path] == nil {
       let url = URL(fileURLWithPath: path)
       next.fileBookmarks[path] = try? url.bookmarkData(
         options: .withSecurityScope,
@@ -130,12 +135,14 @@ final class WorkspaceSnapshotStore: ObservableObject {
     recordOpenWindows(roots.map { .workspace(rootPath: $0) })
   }
 
-  /// 启动应恢复的完整窗口清单；旧快照没有 openWindows 时沿用原工作区恢复逻辑。
+  /// 启动优先恢复仍开着的窗口，无活窗时恢复刚关闭的最后一窗。
+  /// 旧快照没有 openWindows 时沿用原工作区恢复逻辑。
   /// 只保留仍有对应书签的项目，同一工作区/文件不重复开窗。
   func windowsToRestore() -> [OpenWindowState] {
-    if let openWindows = state.openWindows, !openWindows.isEmpty {
+    if let openWindows = state.openWindows {
+      let windows = openWindows.isEmpty ? [state.lastClosedWindow].compactMap { $0 } : openWindows
       var seen = Set<String>()
-      return openWindows.filter { window in
+      return windows.filter { window in
         switch window {
         case .workspace(let rootPath):
           return state.bookmarks[rootPath] != nil && seen.insert("w:" + rootPath).inserted

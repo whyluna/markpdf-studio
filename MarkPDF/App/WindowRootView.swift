@@ -8,7 +8,6 @@ struct WindowRootView: View {
   @StateObject private var session: WindowSession
   @Environment(\.openWindow) private var openWindow
   private let coordinator: WindowCoordinator
-  private let snapshotStore: WorkspaceSnapshotStore
   private let externalOpen: ExternalOpenCoordinator
   private let recentsStore: RecentFilesStore
   private let favoritesStore: FavoritesStore
@@ -24,7 +23,6 @@ struct WindowRootView: View {
     favoritesStore: FavoritesStore
   ) {
     self.coordinator = coordinator
-    self.snapshotStore = snapshotStore
     self.externalOpen = externalOpen
     self.recentsStore = recentsStore
     self.favoritesStore = favoritesStore
@@ -83,30 +81,23 @@ struct WindowRootView: View {
     // 新窗口领取初始任务（工作区 / 单文件 / 工作区+文件）；无任务则空态
     if let request = coordinator.takePendingRequest() {
       session.apply(request)
-      return
-    }
-    guard isFirst else { return }
-    // 首窗启动编排：冷启动由 Finder 外部打开唤起（队列里有待路由文件）→
-    // 跳过现场恢复；否则恢复上次开着的全部工作区与独立文件窗口
-    if !externalOpen.hasPendingExternalOpen {
+    } else if isFirst && !externalOpen.hasPendingExternalOpen {
+      // Finder 冷启动时只打开外部请求；从 App 图标启动时恢复窗口清单。
       restoreWindows()
     }
-    // Finder 直接打开文件（授权已建立、标签现场已恢复后才放行队列）
+    // 补建的首窗也可能已经领到任务，仍需接线并放行 Finder 队列。
+    guard isFirst, !externalOpen.isReady else { return }
     wireExternalOpen()
     externalOpen.markReady()
   }
 
   /// 恢复上次开着的窗口：首个在本窗，其余各开一窗；独立文件经书签重建授权。
-  /// 清单为空时以 nil 恢复：走「最后工作区 / v1 旧单书签」路径，并照常恢复标签现场。
   private func restoreWindows() {
-    let windows = snapshotStore.windowsToRestore()
-    guard let first = windows.first else {
-      session.restoreWorkspace(rootPath: nil)
-      return
-    }
-    session.apply(WindowCoordinator.restoreRequest(for: first))
-    for window in windows.dropFirst() {
-      coordinator.requestWindow(WindowCoordinator.restoreRequest(for: window))
+    let requests = coordinator.windowRestorationRequests()
+    guard let first = requests.first else { return }
+    session.apply(first)
+    for request in requests.dropFirst() {
+      coordinator.requestWindow(request)
     }
   }
 

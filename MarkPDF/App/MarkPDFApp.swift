@@ -169,11 +169,6 @@ struct MarkPDFApp: App {
     coordinator.requestSceneCreation = { urls in
       MarkPDFAppDelegate.forwardSceneCreation(urls: urls)
     }
-    // 开着的窗口清单（工作区 + 独立文件）：开窗/切标签/切工作区/关窗即落盘。
-    // 点 × 不是退出；只在退出时采集会让清单停在上一次退出的旧状态。
-    coordinator.onOpenWindowsChanged = { windows in
-      snapshotStore.recordOpenWindows(windows)
-    }
     // 退出前兜底落盘（FR-2.7 全部标签 + FR-4.6 标注写回 + FR-1.6 快照 + AI 会话）：
     // 红钮关窗后再 ⌘Q 时视图已销毁、无人接收通知——挂 App 级，逐窗口 flush + 共享存储 flush
     NotificationCenter.default.addObserver(

@@ -223,19 +223,36 @@ final class WindowCoordinatorTests: XCTestCase {
     let fixture = SessionFixture()
     let coordinator = WindowCoordinator()
     coordinator.snapshotStore = fixture.snapshotStore
-    let root = FileManager.default.temporaryDirectory
-      .appendingPathComponent("revive-\(UUID().uuidString)").path
-    try? FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+    let root = "/tmp/wsA"
     coordinator.requestSceneCreation = { _ in }
-    let session = fixture.makeSession(root: root)
-    coordinator.register(session)
-    coordinator.unregister(session)  // 回到零活窗
     // 本测试验证 WindowCoordinator 消费快照清单，不重复验证系统
     // ScopedBookmarksAgent；直接放入一条占位书签，确保无 GUI 的 xctest 也确定运行。
-    fixture.snapshotStore.state.lastRootPath = root
+    fixture.snapshotStore.state.openWindows = [.workspace(rootPath: root)]
     fixture.snapshotStore.state.bookmarks[root] = Data([0x01])
     coordinator.reviveWindowIfWindowless()
     XCTAssertEqual(coordinator.takePendingRequest(), .restoreWorkspace(rootPath: root), "按书签恢复记录过的工作区")
+  }
+
+  @MainActor
+  func testCurrentWindowListDoesNotFallbackToAnOlderWorkspace() {
+    let fixture = SessionFixture()
+    let coordinator = WindowCoordinator()
+    coordinator.snapshotStore = fixture.snapshotStore
+    coordinator.requestSceneCreation = { _ in }
+    let store = fixture.snapshotStore
+    let oldRoot = "/tmp/old-workspace"
+    store.state.lastRootPath = oldRoot
+    store.state.bookmarks[oldRoot] = Data([0x01])
+    XCTAssertEqual(coordinator.windowRestorationRequests(), [.restoreWorkspace(rootPath: oldRoot)])
+
+    store.state.openWindows = []
+    XCTAssertEqual(coordinator.windowRestorationRequests(), [.empty])
+
+    store.state.lastClosedWindow = .workspace(rootPath: oldRoot)
+    store.state.openWindows = [.standaloneFile(path: outsideFile.path)]
+    coordinator.reviveWindowIfWindowless()
+    XCTAssertEqual(coordinator.takePendingRequest(), .empty)
+    XCTAssertNil(coordinator.takePendingRequest())
   }
 
   @MainActor
@@ -251,6 +268,45 @@ final class WindowCoordinatorTests: XCTestCase {
     coordinator.reviveWindowIfWindowless()
 
     XCTAssertEqual(coordinator.takePendingRequest(), .restoreFile(path: path))
+  }
+
+  @MainActor
+  func testReviveUsesLastClosedStandaloneWindow() {
+    let fixture = SessionFixture()
+    let store = fixture.snapshotStore
+    let coordinator = WindowCoordinator()
+    coordinator.snapshotStore = store
+    coordinator.requestSceneCreation = { _ in }
+    let path = WindowCoordinator.normalize(outsideFile)
+    store.state.fileBookmarks[path] = Data([0x01])
+    let session = fixture.makeSession(root: nil)
+    session.tabStore.open(url: outsideFile)
+    coordinator.register(session)
+
+    coordinator.unregister(session)
+    XCTAssertEqual(store.state.openWindows, [])
+    XCTAssertEqual(store.state.lastClosedWindow, .standaloneFile(path: path))
+
+    coordinator.reviveWindowIfWindowless()
+    XCTAssertEqual(coordinator.takePendingRequest(), .restoreFile(path: path))
+  }
+
+  @MainActor
+  func testClosingAnEmptyWindowDoesNotReopenAnOlderDocument() {
+    let fixture = SessionFixture()
+    let path = WindowCoordinator.normalize(outsideFile)
+    let store = fixture.snapshotStore
+    store.state.fileBookmarks[path] = Data([0x01])
+    store.recordOpenWindows([], lastClosedWindow: .standaloneFile(path: path))
+    let coordinator = WindowCoordinator()
+    coordinator.snapshotStore = store
+    let emptyWindow = fixture.makeSession(root: nil)
+    coordinator.register(emptyWindow)
+
+    coordinator.unregister(emptyWindow)
+
+    XCTAssertNil(store.state.lastClosedWindow)
+    XCTAssertEqual(coordinator.windowRestorationRequests(), [.empty])
   }
 
   @MainActor
@@ -313,23 +369,26 @@ final class WindowCoordinatorTests: XCTestCase {
 
   // MARK: - 窗口清单采集（点 × 不是退出）
 
-  /// 关窗即更新清单：点 × 只关窗、进程仍活着，重新激活（点 Dock 图标）时读磁盘清单——
-  /// 只在退出时采集会让它停在上一次退出的旧状态，把早已关掉的工作区又开回来（实测）
+  /// 只有一次关闭最后一窗时才记下可重开的窗口，随后退出也保留这条记录。
   @MainActor
   func testUnregisterPublishesRemainingWorkspaceRoots() {
     let fixture = SessionFixture()
     let coordinator = WindowCoordinator()
-    var published: [[WorkspaceSnapshotStore.OpenWindowState]] = []
-    coordinator.onOpenWindowsChanged = { published.append($0) }
+    let store = fixture.snapshotStore
+    coordinator.snapshotStore = store
     let windowA = fixture.makeSession(root: "/tmp/wsA")
     let windowB = fixture.makeSession(root: "/tmp/wsB")
     coordinator.register(windowA)
     coordinator.register(windowB)
 
     coordinator.unregister(windowA)
-    XCTAssertEqual(published.last, [.workspace(rootPath: "/tmp/wsB")], "关掉一个窗口后清单只剩另一个")
+    XCTAssertEqual(store.state.openWindows, [.workspace(rootPath: "/tmp/wsB")])
+    XCTAssertNil(store.state.lastClosedWindow)
     coordinator.unregister(windowB)
-    XCTAssertEqual(published.last, [], "零窗口写空清单 → 重新激活时回退「最后使用的工作区」")
+    XCTAssertEqual(store.state.openWindows, [])
+    XCTAssertEqual(store.state.lastClosedWindow, .workspace(rootPath: "/tmp/wsB"))
+    coordinator.prepareForTermination()
+    XCTAssertEqual(store.state.lastClosedWindow, .workspace(rootPath: "/tmp/wsB"))
   }
 
   /// 单文件窗口不参与工作区根路由，但必须按原窗口顺序进入完整恢复清单。
@@ -354,24 +413,25 @@ final class WindowCoordinatorTests: XCTestCase {
   func testTerminationFreezesRootsAgainstWindowClosing() {
     let fixture = SessionFixture()
     let coordinator = WindowCoordinator()
-    var published: [[WorkspaceSnapshotStore.OpenWindowState]] = []
-    coordinator.onOpenWindowsChanged = { published.append($0) }
+    let store = fixture.snapshotStore
+    coordinator.snapshotStore = store
     let windowA = fixture.makeSession(root: "/tmp/wsA")
     let windowB = fixture.makeSession(root: "/tmp/wsB")
     coordinator.register(windowA)
     coordinator.register(windowB)
 
     coordinator.prepareForTermination()
-    XCTAssertEqual(published.last, [
+    XCTAssertEqual(store.state.openWindows, [
       .workspace(rootPath: "/tmp/wsA"),
       .workspace(rootPath: "/tmp/wsB"),
     ], "退出时定格当时的全部窗口")
     coordinator.unregister(windowA)
     coordinator.unregister(windowB)
-    XCTAssertEqual(published.last, [
+    XCTAssertEqual(store.state.openWindows, [
       .workspace(rootPath: "/tmp/wsA"),
       .workspace(rootPath: "/tmp/wsB"),
     ], "退出过程中关窗不得改写清单")
+    XCTAssertNil(store.state.lastClosedWindow)
   }
 
   /// 窗口 session 工装：共享快照存储 + 内存密钥 + 临时全局会话目录（不碰用户真实数据）

@@ -9,10 +9,12 @@ import os
 final class WindowCoordinator: ObservableObject {
   /// 新窗口的初始任务
   enum WindowRequest: Equatable {
+    /// 当前恢复清单为空：建空窗。
+    case empty
     /// 打开工作区（含现场恢复）
     case workspace(URL)
     /// 恢复上次开着的工作区窗口（走书签取沙盒授权，v1.5 重启恢复）；
-    /// nil = 无清单，走「最后工作区 / v1 旧单书签」路径（零活窗复活会用）
+    /// nil = 旧快照无完整清单，走「最后工作区 / v1 旧单书签」路径
     case restoreWorkspace(rootPath: String?)
     /// 仅打开单个文件（无工作区，侧栏空态）
     case file(URL)
@@ -33,7 +35,7 @@ final class WindowCoordinator: ObservableObject {
       case .restoreWorkspace(let rootPath):
         if let rootPath { return [URL(fileURLWithPath: rootPath)] }
         return [Bundle.main.bundleURL.appendingPathComponent("Contents/Info.plist")]
-      case .restoreFile:
+      case .empty, .restoreFile:
         // 不能用待恢复文件驱动场景：onOpenURL 会把它当新外部打开再路由一次。
         return [Bundle.main.bundleURL.appendingPathComponent("Contents/Info.plist")]
       }
@@ -63,9 +65,7 @@ final class WindowCoordinator: ObservableObject {
   /// 零活窗时的外部打开（odoc）仍可靠它开窗；万一已失效由 requestWindow
   /// 的滞留探测兜底转发
   var openNewWindow: (() -> Void)?
-  /// 活窗清单变化回调（工作区 + 独立文件；关窗/开窗即落盘）
-  var onOpenWindowsChanged: (([WorkspaceSnapshotStore.OpenWindowState]) -> Void)?
-  /// 启动恢复的快照存储（App 层接线；零活窗复活时取应恢复的工作区清单）
+  /// 启动恢复的快照存储（App 层接线；开窗、切标签或关窗时更新）
   var snapshotStore: WorkspaceSnapshotStore?
   /// 场景复活原语（App 层接线为「向 SwiftUI 内部委托转发 open 事件」）：
   /// openWindow 动作不可用时唯一的建窗手段（冷启动 odoc 同款）
@@ -98,11 +98,10 @@ final class WindowCoordinator: ObservableObject {
   }
 
   func unregister(_ session: WindowSession) {
-    sessions.removeAll { $0 === session }
-    // 关窗即更新清单（点 × 不是退出：进程仍活着，点 Dock 图标重开窗口时
-    // 读的是磁盘清单——只在退出时采集会让它停在上一次退出的旧状态，
-    // 把早已关掉的工作区又开回来，实测）
-    publishOpenWindows()
+    guard let index = sessions.firstIndex(where: { $0 === session }) else { return }
+    let lastClosedWindow = sessions.count == 1 ? restorableWindow(for: session) : nil
+    sessions.remove(at: index)
+    publishOpenWindows(lastClosedWindow: lastClosedWindow)
     // 最后一个窗口关闭：清掉待领任务（滞留任务会被日后无关的新窗领走，
     // 开出用户没点过的工作区）。openNewWindow 动作保留（见属性注释）——
     // 零活窗时 Finder 双击文件仍要能开窗
@@ -112,9 +111,9 @@ final class WindowCoordinator: ObservableObject {
   }
 
   /// 全部活窗清单落盘（退出流程中不动，见 isTerminating）
-  func publishOpenWindows() {
+  func publishOpenWindows(lastClosedWindow: WorkspaceSnapshotStore.OpenWindowState? = nil) {
     guard !isTerminating else { return }
-    onOpenWindowsChanged?(openWindows())
+    snapshotStore?.recordOpenWindows(openWindows(), lastClosedWindow: lastClosedWindow)
   }
 
   /// 当前活窗的工作区根（路由与旧格式兼容用）
@@ -124,18 +123,21 @@ final class WindowCoordinator: ObservableObject {
 
   /// 当前活窗的恢复项（按窗口顺序）；空白单文件窗口没有可恢复内容，不占位。
   func openWindows() -> [WorkspaceSnapshotStore.OpenWindowState] {
-    sessions.compactMap { session in
-      if let rootPath = session.stateStore.currentRootPath {
-        return .workspace(rootPath: rootPath)
-      }
-      guard let file = session.tabStore.activeGroup.activeTab?.url else { return nil }
-      return .standaloneFile(path: Self.normalize(file))
+    sessions.compactMap { restorableWindow(for: $0) }
+  }
+
+  private func restorableWindow(for session: WindowSession) -> WorkspaceSnapshotStore.OpenWindowState? {
+    if let rootPath = session.stateStore.currentRootPath {
+      return .workspace(rootPath: rootPath)
     }
+    guard let file = session.tabStore.activeGroup.activeTab?.url else { return nil }
+    return .standaloneFile(path: Self.normalize(file))
   }
 
   /// 退出前兜底：定格窗口清单（此后关窗不再改写）+ 逐窗口落盘
   func prepareForTermination() {
-    onOpenWindowsChanged?(openWindows())
+    // 已经关过最后一窗时，保留这次关窗记录给下次点击 App 图标。
+    if !sessions.isEmpty { publishOpenWindows() }
     isTerminating = true
     flushAll()
   }
@@ -206,20 +208,21 @@ final class WindowCoordinator: ObservableObject {
     }
   }
 
+  /// 两个启动入口共用恢复编排：新清单为空或没有可恢复项时保留空窗。
+  func windowRestorationRequests() -> [WindowRequest] {
+    let windows = snapshotStore?.windowsToRestore() ?? []
+    if !windows.isEmpty { return windows.map(Self.restoreRequest(for:)) }
+    return [snapshotStore?.state.openWindows == nil ? .restoreWorkspace(rootPath: nil) : .empty]
+  }
+
   /// 无活窗时补窗：后台/隐藏启动抑制了 SwiftUI 初始建窗，或全部关窗后点 Dock。
-  /// 与冷启动首窗同一套恢复编排（清单为空走「最后工作区」路径）。
+  /// 与冷启动首窗同一套恢复编排。
   /// 多路探测并发到达时只入队一次，防开出一排重复窗口。
   func reviveWindowIfWindowless() {
     guard sessions.isEmpty, !didQueueRevival else { return }
     didQueueRevival = true
-    let windows = snapshotStore?.windowsToRestore() ?? []
-    guard let first = windows.first else {
-      requestWindow(.restoreWorkspace(rootPath: nil))
-      return
-    }
-    requestWindow(Self.restoreRequest(for: first))
-    for window in windows.dropFirst() {
-      requestWindow(Self.restoreRequest(for: window))
+    for request in windowRestorationRequests() {
+      requestWindow(request)
     }
   }
 

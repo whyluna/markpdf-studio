@@ -40,6 +40,7 @@ final class WorkspaceStateStoreTests: XCTestCase {
     state.lastRootPath = oldPath
     state.openWindowRoots = [oldPath, "/ws/other"]
     state.openWindows = [.workspace(rootPath: oldPath), .standaloneFile(path: "\(oldPath)/loose.md")]
+    state.lastClosedWindow = .workspace(rootPath: oldPath)
     state.fileBookmarks = ["\(oldPath)/loose.md": Data("file-bm".utf8)]
     state.cursorLines = ["\(oldPath)/a.md": 7, "/ws/other/b.md": 3]
 
@@ -56,6 +57,7 @@ final class WorkspaceStateStoreTests: XCTestCase {
     XCTAssertEqual(state.openWindows, [
       .workspace(rootPath: newPath), .standaloneFile(path: "\(newPath)/loose.md"),
     ])
+    XCTAssertEqual(state.lastClosedWindow, .workspace(rootPath: newPath))
     XCTAssertEqual(state.fileBookmarks, ["\(newPath)/loose.md": Data("file-bm".utf8)])
     XCTAssertEqual(state.cursorLines, ["\(newPath)/a.md": 7, "/ws/other/b.md": 3])
   }
@@ -149,7 +151,7 @@ final class WorkspaceStateStoreTests: XCTestCase {
   // MARK: - 标签快照 → TabStore 恢复
 
   @MainActor
-  private func makeTabStoreWithTwoGroups() -> TabStore {
+  private func makeTabStoreWithTwoGroups(file1: URL, file2: URL) -> TabStore {
     let tabStore = TabStore()
     let first = tabStore.groups[0]
     first.tabs = [
@@ -164,17 +166,23 @@ final class WorkspaceStateStoreTests: XCTestCase {
   }
 
   @MainActor
-  func testTabsSnapshotAndRestore() {
-    let source = makeTabStoreWithTwoGroups()
+  func testTabsSnapshotAndRestore() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let file1 = root.appendingPathComponent("a.md")
+    let file2 = root.appendingPathComponent("b.pdf")
+    let source = makeTabStoreWithTwoGroups(file1: file1, file2: file2)
     let store = WorkspaceStateStore(defaults: defaults)
     // 分槽模型：先建立当前工作区，标签快照才入槽
-    store.workspaceDidChange(root: URL(fileURLWithPath: "/tmp/ws"), collapsedFolders: [])
+    store.workspaceDidChange(root: root, collapsedFolders: [])
     store.tabsDidChange(groups: source.groups, activeGroupID: source.activeGroupID)
     store.flush()
 
-    // 新实例 + 新 TabStore（模拟重启）恢复（经 lastRootPath 槽位）
+    // 新实例模拟重启，先恢复工作区授权，再恢复标签。
     let reopened = WorkspaceStateStore(defaults: defaults)
     let target = TabStore()
+    reopened.restoreWorkspace(into: WorkspaceStore(watcher: NoopWatcher()))
     reopened.restoreTabs(into: target)
 
     XCTAssertEqual(target.groups.count, 2)
@@ -183,6 +191,23 @@ final class WorkspaceStateStoreTests: XCTestCase {
     XCTAssertEqual(target.groups[0].activeTabID, file2.path)
     XCTAssertEqual(target.groups[1].tabs.count, 1)
     XCTAssertEqual(target.activeGroupID, target.groups[1].id)
+  }
+
+  @MainActor
+  func testFailedWorkspaceRestoreDoesNotReopenItsTabs() {
+    let shared = WorkspaceSnapshotStore(defaults: defaults)
+    let root = "/tmp/old-workspace"
+    shared.state.lastRootPath = root
+    shared.state.bookmarks[root] = Data([0x01])
+    shared.state.workspaces[root] = .init(groups: [[.init(path: "\(root)/old.pdf", kind: "pdf")]])
+    let state = WorkspaceStateStore(snapshotStore: shared)
+    let tabs = TabStore()
+
+    state.restoreWorkspace(into: WorkspaceStore(watcher: NoopWatcher()))
+    state.restoreTabs(into: tabs)
+
+    XCTAssertNil(state.currentRootPath)
+    XCTAssertTrue(tabs.activeGroup.activeTab?.isDraft == true)
   }
 
   @MainActor
@@ -330,6 +355,19 @@ final class WorkspaceStateStoreTests: XCTestCase {
     XCTAssertEqual(reopened.windowsToRestore(), [.standaloneFile(path: path)])
     let restored = WorkspaceStateStore(snapshotStore: reopened).restoreStandaloneFile(path: path)
     XCTAssertEqual(restored.map(WindowCoordinator.normalize), path)
+
+    store.recordOpenWindows([], lastClosedWindow: .standaloneFile(path: path))
+    store.flush()
+    let reopenedAfterClosing = WorkspaceSnapshotStore(defaults: defaults)
+    XCTAssertEqual(reopenedAfterClosing.state.openWindows, [])
+    XCTAssertEqual(reopenedAfterClosing.windowsToRestore(), [.standaloneFile(path: path)])
+  }
+
+  func testRecognizesResolvedPathsInsideUserTrash() throws {
+    let home = try XCTUnwrap(NSHomeDirectoryForUser(NSUserName()))
+    let root = URL(fileURLWithPath: home, isDirectory: true)
+    XCTAssertTrue(WorkspaceStateStore.isInTrash(root.appendingPathComponent(".Trash/course/notes.pdf")))
+    XCTAssertFalse(WorkspaceStateStore.isInTrash(root.appendingPathComponent(".Trash-recovered/course/notes.pdf")))
   }
 
   @MainActor
