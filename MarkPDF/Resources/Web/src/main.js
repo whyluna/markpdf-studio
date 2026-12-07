@@ -5,7 +5,7 @@ import { EditorView, keymap, placeholder, drawSelection, Decoration } from "@cod
 import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from "@codemirror/commands";
 import { search, searchKeymap, getSearchQuery } from "@codemirror/search";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { syntaxHighlighting, HighlightStyle, LanguageDescription, LanguageSupport, StreamLanguage, syntaxTree } from "@codemirror/language";
+import { syntaxHighlighting, HighlightStyle, LanguageDescription, LanguageSupport, StreamLanguage, syntaxTree, ensureSyntaxTree } from "@codemirror/language";
 import { tags as t } from "@lezer/highlight";
 // KaTeX 样式：esbuild 自动拆出 dist/editor.css 并复制字体（FR-2.4，离线打包不用 CDN）
 import "katex/dist/katex.min.css";
@@ -126,7 +126,7 @@ import { wysiwyg } from "./wysiwyg.js";
 import * as Bridge from "./bridge.js";
 import { docContext } from "./doccontext.js";
 import { buildExport } from "./exporthtml.js";
-import { matchHeadingLine } from "./extended.js";
+import { matchCustomAnchor, matchHeadingLine } from "./extended.js";
 
 // <html lang> 跟随内核语言：index.html 静态硬编码 zh-CN，此处按 ?lang= 纠正；
 // 取值口径与 strings.js currentLang() 一致（currentLang 未导出，同源复述勿漂移）
@@ -357,9 +357,9 @@ function scheduleCursorNotify() {
 
 /* ---------- 大纲提取（FR-2.6）：ATX / Setext 标题 → { level, text, line } ---------- */
 
-function collectOutline() {
+function collectOutline(tree = syntaxTree(view.state)) {
   const items = [];
-  syntaxTree(view.state).iterate({
+  tree.iterate({
     enter(node) {
       const m = /^(?:ATXHeading([1-6])|SetextHeading([12]))$/.exec(node.name);
       if (!m) return;
@@ -512,6 +512,31 @@ function scrollToLine(line, focus = true) {
 }
 Bridge.onMessage("editor.scrollToLine", (p) => scrollToLine(p.line));
 
+function scrollToFragment(fragment) {
+  const { state } = view;
+  const tree = ensureSyntaxTree(state, state.doc.length, 100) ?? syntaxTree(state);
+  const anchor = matchCustomAnchor(fragment, state.doc, tree);
+  if (!anchor) {
+    const headingLine = matchHeadingLine(fragment, collectOutline(tree));
+    if (headingLine != null) scrollToLine(headingLine);
+    return;
+  }
+
+  const anchorLine = state.doc.lineAt(anchor.from);
+  if (anchorLine.text.trim() !== state.doc.sliceString(anchor.from, anchor.to)) {
+    scrollToLine(anchorLine.number);
+    return;
+  }
+  // 独占一行的锚点跳到随后正文，避免在编辑模式中因光标停在标签上而显示源码。
+  for (let line = anchorLine.number + 1; line <= state.doc.lines; line++) {
+    if (state.doc.line(line).text.trim()) {
+      scrollToLine(line);
+      return;
+    }
+  }
+  view.dispatch({ effects: EditorView.scrollIntoView(anchor.from, { y: "start" }) });
+}
+
 /* ---------- ⌘+点击链接跳转（FR-2.3 链接交互） ---------- */
 
 // 按住 ⌘ 时链接显示手型与下划线（挂 documentElement：view.dom.className 会被 CM 重建）
@@ -584,10 +609,9 @@ view.dom.addEventListener(
     if (!url) return;
     e.preventDefault();
     e.stopPropagation();
-    // 文内锚点（#标题）：按 GitHub slug 匹配标题并滚动（目录跳转）
+    // 自定义锚点精确匹配，未命中时再按 GitHub slug 查找标题。
     if (url.startsWith("#")) {
-      const line = matchHeadingLine(url.slice(1), collectOutline());
-      if (line != null) scrollToLine(line);
+      scrollToFragment(url.slice(1));
       return;
     }
     Bridge.notify("editor.openLink", { url });

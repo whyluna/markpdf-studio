@@ -205,6 +205,11 @@ body{display:flex;flex-direction:column}
 .cm-table-widget{padding:8px 0;overflow-x:auto;cursor:default}
 .cm-table-widget table{width:100%;border-collapse:collapse;font-size:14px}
 .cm-table-widget th,.cm-table-widget td{border:1px solid color-mix(in srgb,var(--border) 75%,transparent);padding:7px 11px;text-align:left}
+/* 屏幕上的宽表横向滚动，打印仍按纸张宽度自动布局。 */
+@media screen{
+  .cm-table-widget{contain:inline-size}
+  .cm-table-widget th,.cm-table-widget td{min-width:6em}
+}
 .cm-table-widget th{background:var(--code-bg);font-weight:600}
 .cm-table-widget tbody tr:nth-child(even) td{background:color-mix(in srgb,var(--code-bg) 45%,transparent)}
 /* KaTeX 公式（FR-2.4）。widget 根元素用 padding 代替垂直 margin（margin 不计入 offsetHeight） */

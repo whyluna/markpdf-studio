@@ -185,6 +185,73 @@ describe("表格内 ⌘点击链接", () => {
 
     expect(Bridge.notify).toHaveBeenCalledWith("editor.openLink", { url: "https://arxiv.org/abs/2504.05897" });
   });
+
+  it("表格渲染换行标签并隐藏链接标题，行内代码保留字面量", async () => {
+    const source = `| 论文 | 状态 |
+| --- | --- |
+| **[论文](https://example.com "完整标题 $q$ ==备注=="   )**<br>2026<BR />==摘要==<br/>\`<br>\` | 开源 |
+
+[正文链接](https://example.com "正文标题")
+
+正文`;
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: source },
+      selection: { anchor: source.length },
+    });
+    const cell = await vi.waitFor(() => {
+      const rendered = view.dom.querySelector(".cm-table-widget td");
+      expect(rendered).not.toBeNull();
+      return rendered;
+    });
+    expect(cell.querySelectorAll("br")).toHaveLength(3);
+    expect(cell.querySelector(".cm-inline-code").textContent).toBe("<br>");
+    expect(cell.querySelector(".cm-highlight").textContent).toBe("摘要");
+    const link = cell.querySelector(".cm-link");
+    expect(link.textContent).toBe("论文");
+    expect(link.dataset.linkUrl).toBe("https://example.com");
+    expect(cell.textContent).toBe("论文2026摘要<br>");
+    expect(view.contentDOM.textContent).not.toContain("正文标题");
+  });
+});
+
+describe("文内自定义锚点", () => {
+  it("表格链接按真实锚点跳转，跳过代码示例，标题链接仍可返回", async () => {
+    const source = `## 研究方向总览
+
+| 方向 |
+| --- |
+| [SSD](#dir-12) |
+
+\`\`\`html
+<a id="dir-12"></a>
+\`\`\`
+
+<a id="dir-12"></a>
+
+## 12 SSD 写入准入与闪存耐久性
+
+[返回研究方向总览](#研究方向总览)`;
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: source },
+      selection: { anchor: 0 },
+    });
+    const jump = async (findLink) => {
+      const link = await vi.waitFor(() => {
+        const rendered = findLink();
+        expect(rendered).toBeTruthy();
+        return rendered;
+      });
+      link.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, metaKey: true }));
+    };
+
+    await jump(() => view.dom.querySelector('[data-link-url="#dir-12"]'));
+    expect(view.state.doc.lineAt(view.state.selection.main.head).text).toBe("## 12 SSD 写入准入与闪存耐久性");
+    expect(view.contentDOM.textContent.match(/<a id="dir-12"><\/a>/g)).toHaveLength(1);
+    await jump(() => [...view.dom.querySelectorAll(".cm-link")]
+      .find((link) => link.textContent === "返回研究方向总览"));
+    expect(view.state.selection.main.head).toBe(0);
+    expect(view.state.doc.toString()).toBe(source);
+  });
 });
 
 // FR-AI.2：AI 助手编辑器动作的桥消息

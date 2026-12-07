@@ -7,7 +7,7 @@ import { syntaxTree } from "@codemirror/language";
 import katex from "katex";
 import { docContext } from "./doccontext.js";
 import { t } from "./strings.js";
-import { scanExtended, scanMath, scanHighlights } from "./extended.js";
+import { customAnchorAt, scanExtended, scanMath, scanHighlights } from "./extended.js";
 import { EMOJI_MAP } from "./emoji-map.js";
 
 /* ---------- 小部件 ---------- */
@@ -604,6 +604,10 @@ class TableWidget extends WidgetType {
 
     const appendSegs = (cellEl, segs) => {
       for (const seg of segs) {
+        if (seg.lineBreak) {
+          cellEl.appendChild(document.createElement("br"));
+          continue;
+        }
         // 单元格内行内公式（P1-3）：KaTeX 渲染（共享全局缓存）
         if (seg.math) {
           const el = document.createElement("span");
@@ -842,11 +846,22 @@ const headingClass = {
 
 /* ---------- 表格模型解析 ---------- */
 
+// 行内链接的 (...) 整段都是元数据，包含 URL、可选标题与其间的空白。
+function linkDestination(node, doc) {
+  for (let child = node.firstChild; child; child = child.nextSibling) {
+    if (child.name === "LinkMark" && doc.sliceString(child.from, child.to) === "(") {
+      return { from: child.from, to: node.to };
+    }
+  }
+  return null;
+}
+
 // 单元格内联内容 → 带样式片段（marks: b/i/s/c/a；hl=高亮底；math=行内公式）。
 // 公式/高亮由单元格级正则扫描补充（lezer 不解析单元格内 $..$ / ==..==，
 // 全文档扫描又把表格整体排除——此前单元格内公式只能显示源码，P1-3 补齐）
 function cellSegments(state, cell) {
   const segs = [];
+  const excludeRanges = [];
   const emit = (f, t, marks, linkURL = null) => {
     if (f >= t) return;
     const seg = { from: f, to: t, text: state.doc.sliceString(f, t), marks };
@@ -856,25 +871,35 @@ function cellSegments(state, cell) {
   const SKIP = new Set(["EmphasisMark", "CodeMark", "StrikethroughMark", "LinkMark", "URL"]);
   const walk = (node, marks, linkURL = null) => {
     if (SKIP.has(node.name)) return;
+    if (node.name === "HTMLTag" && /^<br[ \t]*\/?>$/i.test(state.doc.sliceString(node.from, node.to))) {
+      segs.push({ from: node.from, to: node.to, lineBreak: true });
+      return;
+    }
     let m = marks;
+    let end = node.to;
     if (node.name === "StrongEmphasis") m += "b";
     else if (node.name === "Emphasis") m += "i";
     else if (node.name === "Strikethrough") m += "s";
     else if (node.name === "InlineCode") m += "c";
     else if (node.name === "Link") {
       m += "a";
+      const destination = linkDestination(node, state.doc);
+      if (destination) {
+        end = destination.from;
+        excludeRanges.push({ from: end - cell.from, to: destination.to - cell.from });
+      }
       // 表格整体替换后，内部 DOM 无法各自 posAtDOM 回源码；直接携带该 Link 的 URL
       for (let c = node.firstChild; c; c = c.nextSibling) {
         if (c.name === "URL") linkURL = state.doc.sliceString(c.from, c.to);
       }
     }
     let pos = node.from;
-    for (let c = node.firstChild; c; c = c.nextSibling) {
+    for (let c = node.firstChild; c && c.from < end; c = c.nextSibling) {
       emit(pos, c.from, m, linkURL); // 命名节点之间的间隙是纯文本
       walk(c, m, linkURL);
       pos = c.to;
     }
-    emit(pos, node.to, m, linkURL);
+    emit(pos, end, m, linkURL);
   };
   let pos = cell.from;
   for (let c = cell.firstChild; c; c = c.nextSibling) {
@@ -883,7 +908,7 @@ function cellSegments(state, cell) {
     pos = c.to;
   }
   emit(pos, cell.to, "");
-  return splitCellRanges(segs, state.doc.sliceString(cell.from, cell.to), cell.from);
+  return splitCellRanges(segs, state.doc.sliceString(cell.from, cell.to), cell.from, excludeRanges);
 }
 
 // 把单元格内行内公式/高亮范围切进片段流：
@@ -891,14 +916,14 @@ function cellSegments(state, cell) {
 // 公式段整体替换为 KaTeX（内部 marks 忽略——内容是 LaTeX 源），
 // 高亮的 == 定界符按 skip 段丢弃。高亮与公式相交时先到先得
 //（扫描器本身已把公式范围内的 == 排除，此处为兜底）
-function splitCellRanges(segs, text, base) {
-  const maths = scanMath(text)
+function splitCellRanges(segs, text, base, excludeRanges) {
+  const maths = scanMath(text, excludeRanges)
     .filter((m) => !m.displayMode) // 单元格内只取行内公式（块级 $$ 不适合塞进表格）
     .map((m) => ({ from: base + m.from, to: base + m.to, latex: m.latex, kind: "math" }));
   const hls = [];
   for (const h of scanHighlights(
     text,
-    maths.map((m) => ({ from: m.from - base, to: m.to - base }))
+    [...excludeRanges, ...maths.map((m) => ({ from: m.from - base, to: m.to - base }))]
   )) {
     hls.push({ from: base + h.openFrom, to: base + h.openTo, kind: "skip" });
     hls.push({ from: base + h.contentFrom, to: base + h.contentTo, kind: "hl" });
@@ -911,6 +936,10 @@ function splitCellRanges(segs, text, base) {
       const f = Math.max(s.from, from);
       const t = Math.min(s.to, to);
       if (f >= t) continue;
+      if (s.lineBreak) {
+        result.push(s);
+        continue;
+      }
       const out = { text: s.text.slice(f - s.from, t - s.from), marks: s.marks };
       if (s.url) out.url = s.url;
       if (hl) out.hl = true;
@@ -1029,12 +1058,18 @@ function computeScan(state) {
         return;
       }
       if (node.name === "Link") {
+        const destination = linkDestination(node.node, state.doc);
+        if (destination) excludeRanges.push(destination);
         for (let c = node.node.firstChild; c; c = c.nextSibling) {
           if (c.name === "URL") {
             footnoteExcludes.push({ from: node.from, to: node.to });
             break;
           }
         }
+      }
+      if (node.name === "HTMLTag") {
+        const anchor = customAnchorAt(node.node, state.doc);
+        if (anchor) excludeRanges.push(anchor);
       }
     },
   });
@@ -1248,13 +1283,23 @@ function buildDecorations(state, alwaysRender, ext) {
           return;
 
         case "Link": {
-          // 隐藏 [ ] ( ) 与 URL，仅保留带样式的链接文字
+          // 隐藏方括号和链接元数据，仅保留带样式的链接文字。
           addMark(from, to, "cm-link");
-          for (let c = node.node.firstChild; c; c = c.nextSibling) {
+          const destination = linkDestination(node.node, state.doc);
+          if (destination && !isRangeActive(state.doc.lineAt(destination.from).from, state.doc.lineAt(destination.to).to)) {
+            addHide(destination.from, destination.to);
+          }
+          for (let c = node.node.firstChild; c && c.from < (destination?.from ?? to); c = c.nextSibling) {
             if ((c.name === "LinkMark" || c.name === "URL") && !isLineActive(c.from)) {
               addHide(c.from, c.to);
             }
           }
+          return false;
+        }
+
+        case "HTMLTag": {
+          const anchor = customAnchorAt(node.node, state.doc);
+          if (anchor && !isLineActive(from)) addHide(from, anchor.to);
           return false;
         }
 

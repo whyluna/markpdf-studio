@@ -218,7 +218,37 @@ export function scanExtended(text, excludeRanges = [], footnoteExcludes = []) {
   return { maths, highlights, footnoteRefs: refs, footnoteDefs: defs };
 }
 
-/* ---------- 标题锚点（目录/文内链接跳转） ---------- */
+/* ---------- 文内锚点 ---------- */
+
+// 只识别解析器确认的空 <a> 标签对，不把任意 HTML 注入编辑器。
+export function customAnchorAt(node, doc) {
+  if (node.name !== "HTMLTag" || node.parent?.name !== "Paragraph") return null;
+  const close = node.nextSibling;
+  if (close?.name !== "HTMLTag" || close.to > doc.lineAt(node.from).to) return null;
+  const match = /^<a[ \t]+(?:id|name)[ \t]*=[ \t]*(?:"([^"\s]+)"|'([^'\s]+)'|([^\s"'`=<>]+))[ \t]*>[ \t]*<\/a[ \t]*>$/i
+    .exec(doc.sliceString(node.from, close.to));
+  return match ? { id: match[1] ?? match[2] ?? match[3], from: node.from, to: close.to } : null;
+}
+
+function decodeFragment(fragment) {
+  try {
+    return decodeURIComponent(fragment);
+  } catch {
+    return fragment;
+  }
+}
+
+export function matchCustomAnchor(fragment, doc, tree) {
+  const id = decodeFragment(fragment);
+  const cursor = tree.cursor();
+  do {
+    if (cursor.name === "HTMLTag") {
+      const anchor = customAnchorAt(cursor.node, doc);
+      if (anchor?.id === id) return anchor;
+    }
+  } while (cursor.next());
+  return null;
+}
 
 // GitHub 风格 slug：小写、去标点（保留字母/数字/组合符/空格/连字符/下划线，CJK 属字母）、
 // 逐空格转连字符（GitHub 是逐空格而非折叠：「a  b」→「a--b」，目录链接须与之一致）
@@ -237,13 +267,7 @@ export function slugifyHeading(text) {
  * @returns 命中的 1 起行号，未命中 null
  */
 export function matchHeadingLine(anchor, headings) {
-  let decoded = anchor;
-  try {
-    decoded = decodeURIComponent(anchor);
-  } catch {
-    // 非合法编码按原文匹配
-  }
-  const slug = slugifyHeading(decoded);
+  const slug = slugifyHeading(decodeFragment(anchor));
   const seen = new Map();  // 基础 slug → 已出现次数
   for (const h of headings) {
     const base = slugifyHeading(h.text);
