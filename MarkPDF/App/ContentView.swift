@@ -699,16 +699,15 @@ private struct EditorModePicker: View {
   @ObservedObject var store: EditorStore
 
   var body: some View {
-    Picker("编辑模式", selection: Binding(
-      get: { store.mode },
-      set: { store.mode = $0 }
-    )) {
+    Picker("编辑模式", selection: $store.mode) {
       ForEach(MarkdownEditorView.EditorMode.allCases) { mode in
         Text(mode.title).tag(mode)
       }
     }
     .pickerStyle(.segmented)
-    .frame(width: 234)
+    .labelsHidden()
+    // 让工具栏背景和分段控件使用同一固有宽度，避免长标签把选中背景挤出边界。
+    .fixedSize()
   }
 }
 
