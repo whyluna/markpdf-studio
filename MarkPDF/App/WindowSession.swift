@@ -54,10 +54,25 @@ final class WindowSession: ObservableObject, Identifiable {
     aiChatStore.flush()
   }
 
+  func toggleAssistant() {
+    if !panelLayout.isDetailPanelPresented {
+      panelLayout.isDetailPanelPresented = true
+      workspaceStore.isAIAssistantPresented = true
+    } else {
+      workspaceStore.isAIAssistantPresented.toggle()
+    }
+  }
+
   // MARK: - 窗口任务
 
   /// 就地打开工作区（空窗口或新窗口领到 .workspace 任务时）
   func openWorkspaceInPlace(_ folder: URL) {
+    // Keep unsaved editors alive in their own window.
+    if tabStore.groups.contains(where: { $0.editorStores.values.contains(where: { $0.hasUnsavedChanges }) }),
+      let coordinator {
+      coordinator.requestWindow(.workspace(folder))
+      return
+    }
     stateStore.switchWorkspace(to: folder, workspaceStore: workspaceStore, tabStore: tabStore)
   }
 
@@ -209,12 +224,19 @@ final class WindowSession: ObservableObject, Identifiable {
   }
 
   /// AI 助手上下文源（FR-AI.2 两层：选区 / 当前文档；工作区工具 v1.3）
+  private var activePDFView: PDFView? {
+    guard let view = pdfStore.pdfView, let source = view.document?.documentURL,
+      let target = tabStore.activeGroup.activeTab?.url,
+      WindowCoordinator.normalize(source) == WindowCoordinator.normalize(target) else { return nil }
+    return view
+  }
+
   private func wireAIContextSources() {
     aiChatStore.contextSources.isPDFActive = { [weak self] in
       self?.tabStore.activeGroup.activeTab?.kind == .pdf
     }
     aiChatStore.contextSources.pdfSelection = { [weak self] in
-      guard let raw = self?.pdfStore.pdfView?.currentSelection?.string else { return nil }
+      guard let raw = self?.activePDFView?.currentSelection?.string else { return nil }
       let text = TranslationTextNormalizer.normalize(raw)
       return text.isEmpty ? nil : text
     }
@@ -228,10 +250,10 @@ final class WindowSession: ObservableObject, Identifiable {
       guard let self, let tab = self.tabStore.activeGroup.activeTab else { return nil }
       switch tab.kind {
       case .markdown:
-        guard let store = self.tabStore.activeEditorStore else { return nil }
+        guard let store = self.tabStore.activeEditorStore, !store.isLoading else { return nil }
         return (name: tab.title, text: store.text)
       case .pdf:
-        guard let document = self.pdfStore.pdfView?.document else { return nil }
+        guard let document = self.activePDFView?.document else { return nil }
         // 逐页拼接、到预算即停（大 PDF 全量 string 提取可达百 ms 级；
         // 预算随所选模型窗口动态传入，v1.2）
         var text = ""
@@ -252,12 +274,12 @@ final class WindowSession: ObservableObject, Identifiable {
       guard let self, let tab = self.tabStore.activeGroup.activeTab else { return nil }
       switch tab.kind {
       case .markdown:
-        guard let store = self.tabStore.activeEditorStore else { return nil }
+        guard let store = self.tabStore.activeEditorStore, !store.isLoading else { return nil }
         return DocumentSectioner.fromMarkdown(store.text)
       case .pdf:
         guard let url = tab.url else { return nil }
         return DocumentSectionCache.shared.sections(for: url) {
-          self.pdfStore.pdfView?.document.map { DocumentSectioner.fromPDF($0) }
+          self.activePDFView?.document.map { DocumentSectioner.fromPDF($0) }
         }
       default:
         return nil
@@ -320,7 +342,7 @@ final class WindowSession: ObservableObject, Identifiable {
   }
 
   /// 跨窗口查找打开中文件的编辑状态（符号链接归一同口径；本窗口优先）
-  private func findEditorStore(for url: URL) -> EditorStore? {
+  func findEditorStore(for url: URL) -> EditorStore? {
     let key = WindowCoordinator.normalize(url)
     for group in tabStore.groups {
       for tab in group.tabs where tab.url.map(WindowCoordinator.normalize) == key {

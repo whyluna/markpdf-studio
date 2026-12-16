@@ -84,6 +84,39 @@ final class SettingsStore: ObservableObject {
   @Published var editorParaGap: Double {
     didSet { defaults.set(editorParaGap, forKey: Key.paraGap) }
   }
+  enum Layout: String, CaseIterable, Identifiable {
+    case fixed, full
+    var id: Self { self }
+    var title: String {
+      switch self {
+      case .fixed: String(localized: "固定宽度")
+      case .full: String(localized: "全宽")
+      }
+    }
+  }
+  @Published var editorLayout: Layout {
+    didSet { defaults.set(editorLayout.rawValue, forKey: "settings.editorLayout") }
+  }
+  @Published var tableFullWidth: Bool {
+    didSet { defaults.set(tableFullWidth, forKey: Key.tableFullWidth) }
+  }
+  @Published var codeLineNumbers: Bool {
+    didSet { defaults.set(codeLineNumbers, forKey: "settings.codeLineNumbers") }
+  }
+  @Published var codeWrap: Bool {
+    didSet { defaults.set(codeWrap, forKey: "settings.codeWrap") }
+  }
+  func resetTypography() {
+    editorLayout = .fixed
+    editorPageWidth = Self.defaultPageWidth
+    editorFont = .system
+    editorFontSize = Self.defaultFontSize
+    editorLineHeight = Self.defaultLineHeight
+    editorParaGap = Self.defaultParaGap
+    tableFullWidth = false
+    codeLineNumbers = false
+    codeWrap = true
+  }
   /// 版心宽度（P2-3）：正文内容区最大宽度（pt）
   @Published var editorPageWidth: Double {
     didSet { defaults.set(editorPageWidth, forKey: Key.pageWidth) }
@@ -232,6 +265,7 @@ final class SettingsStore: ObservableObject {
     static let lineHeight = "settings.editorLineHeight"
     static let paraGap = "settings.editorParaGap"
     static let pageWidth = "settings.editorPageWidth"
+    static let tableFullWidth = "settings.tableFullWidth"
     static let pdfViewMode = "settings.pdfViewMode"
     static let typewriterMode = "settings.typewriterMode"
     static let focusMode = "settings.focusMode"
@@ -242,10 +276,10 @@ final class SettingsStore: ObservableObject {
   }
 
   /// 默认值（与内核 baseTheme 一致）
-  static let defaultFontSize = 16.0
-  static let defaultLineHeight = 1.8
-  static let defaultParaGap = 1.0
-  static let defaultPageWidth = 830.0
+  nonisolated static let defaultFontSize = 16.0
+  nonisolated static let defaultLineHeight = 1.75
+  nonisolated static let defaultParaGap = 1.0
+  nonisolated static let defaultPageWidth = 830.0
   private static let legacyDefaultFontSize = 15.5
   private static let legacyDefaultPageWidth = 780.0
 
@@ -273,6 +307,14 @@ final class SettingsStore: ObservableObject {
     let paraGap = defaults.double(forKey: Key.paraGap)
     editorParaGap = paraGap > 0 ? paraGap : Self.defaultParaGap
     editorPageWidth = pageWidth >= 400 ? pageWidth : Self.defaultPageWidth
+    let savedLayout = defaults.string(forKey: "settings.editorLayout")
+    editorLayout = savedLayout.flatMap(Layout.init(rawValue:)) ?? .fixed
+    if savedLayout == "adaptive" {
+      defaults.set(Layout.fixed.rawValue, forKey: "settings.editorLayout")
+    }
+    tableFullWidth = defaults.bool(forKey: Key.tableFullWidth)
+    codeLineNumbers = defaults.bool(forKey: "settings.codeLineNumbers")
+    codeWrap = defaults.object(forKey: "settings.codeWrap") as? Bool ?? true
     pdfViewMode = PDFViewMode(rawValue: defaults.string(forKey: Key.pdfViewMode) ?? "") ?? .continuous
     // 迁移：独立 PDF 阅读主题已并入全局外观——老用户存过「夜间」且没选过外观的，
     // 首次升级直接落深色，夜间阅读习惯不打断

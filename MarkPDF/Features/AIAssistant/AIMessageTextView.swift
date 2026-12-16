@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import SwiftUI
 
 /// AI 回复的轻量 markdown 渲染（FR-AI.2）：围栏代码块自绘（等宽+底色+复制），
@@ -92,7 +93,7 @@ struct AIMessageTextView: View, Equatable {
   /// 段落内的块：行 / 表格（含表头行）/ 块级公式（LaTeX 源）
   enum Block: Equatable {
     case line(String)
-    case table([[String]])
+    case table([[String]], align: [String] = [])
     case math(String)
   }
 
@@ -126,12 +127,19 @@ struct AIMessageTextView: View, Equatable {
       }
       if isTableRow(trimmed), index + 1 < lines.count, isTableSeparator(lines[index + 1]) {
         var rows = [splitTableCells(line)]
+        let lengths = splitTableCells(lines[index + 1])
+        guard lengths.count == rows[0].count else {
+          blocks.append(.line(line))
+          index += 1
+          continue
+        }
+        let align = lengths.map { $0.hasSuffix(":") ? ($0.hasPrefix(":") ? "center" : "right") : "left" }
         index += 2
         while index < lines.count, isTableRow(lines[index].trimmingCharacters(in: .whitespaces)) {
           rows.append(splitTableCells(lines[index]))
           index += 1
         }
-        blocks.append(.table(rows))
+        blocks.append(.table(rows, align: align.allSatisfy { $0 == "left" } ? [] : align))
         continue
       }
       blocks.append(.line(line))
@@ -141,7 +149,7 @@ struct AIMessageTextView: View, Equatable {
   }
 
   static func isTableRow(_ trimmed: String) -> Bool {
-    trimmed.hasPrefix("|") && trimmed.hasSuffix("|") && trimmed.count > 2
+    trimmed.contains("|") && trimmed.count > 2
   }
 
   static func isTableSeparator(_ line: String) -> Bool {
@@ -158,10 +166,26 @@ struct AIMessageTextView: View, Equatable {
   static func splitTableCells(_ line: String) -> [String] {
     var trimmed = line.trimmingCharacters(in: .whitespaces)
     if trimmed.hasPrefix("|") { trimmed.removeFirst() }
-    if trimmed.hasSuffix("|") { trimmed.removeLast() }
-    return trimmed.split(separator: "|", omittingEmptySubsequences: false).map {
-      $0.trimmingCharacters(in: .whitespaces)
+    if trimmed.hasSuffix("|") && !trimmed.hasSuffix("\\|") { trimmed.removeLast() }
+    var cells: [String] = []
+    var current = ""
+    func appendCell() {
+      var value = current.trimmingCharacters(in: .whitespaces)
+      if value.contains("<") {
+        value = value.replacingOccurrences(of: #"(?i)<br\s*/?>"#, with: "\n", options: .regularExpression)
+      }
+      cells.append(value)
+      current = ""
     }
+    var escaped = false
+    for character in trimmed {
+      if character == "|" && !escaped { appendCell(); continue }
+      if escaped && character == "|" { current.removeLast() }
+      escaped = character == "\\" && !escaped
+      current.append(character)
+    }
+    appendCell()
+    return cells
   }
 
   private func paragraphView(_ text: String) -> some View {
@@ -179,7 +203,7 @@ struct AIMessageTextView: View, Equatable {
   private enum RenderBlock {
     case lines([String])
     case richLine(String)
-    case table([[String]])
+    case table([[String]], align: [String] = [])
     case math(String)
     case rule
   }
@@ -208,9 +232,9 @@ struct AIMessageTextView: View, Equatable {
             lines.append(line)
           }
         }
-      case .table(let rows):
+      case .table(let rows, let align):
         flushLines()
-        result.append(.table(rows))
+        result.append(.table(rows, align: align))
       case .math(let source):
         flushLines()
         result.append(.math(source))
@@ -227,8 +251,8 @@ struct AIMessageTextView: View, Equatable {
       combinedLinesView(lines)
     case .richLine(let line):
       lineView(line)
-    case .table(let rows):
-      tableView(rows)
+    case .table(let rows, let align):
+      tableView(rows, align: align)
     case .math(let source):
       mathView(source)
     case .rule:
@@ -370,36 +394,44 @@ struct AIMessageTextView: View, Equatable {
     return AttributedString(mutable)
   }
 
-  /// 管道表格：表头加粗 + 分隔线 + 数据行（列数不齐补空）
-  private func tableView(_ rows: [[String]]) -> some View {
-    let columnCount = rows.map(\.count).max() ?? 0
-    return VStack(alignment: .leading, spacing: 4) {
-      if let header = rows.first {
-        HStack(alignment: .firstTextBaseline, spacing: 14) {
-          ForEach(0..<columnCount, id: \.self) { column in
-            Text(inlineRendered(header.indices.contains(column) ? header[column] : ""))
-              .font(.system(size: 14, weight: .semibold))
+  /// Wide tables scroll within the transcript. Use the same column widths in
+  /// the NSTableView height estimator so streaming does not clip the last row.
+  static func tableWidths(_ rows: [[String]]) -> [CGFloat] {
+    (rows.first ?? []).indices.map { col in
+      let length = rows.map { $0.indices.contains(col) ? $0[col].count : 0 }.max() ?? 0
+      return min(194, max(94, CGFloat(length) * 10 + 18))
+    }
+  }
+
+  @ViewBuilder
+  private func tableView(_ rows: [[String]], align: [String]) -> some View {
+    let widths = Self.tableWidths(rows)
+    let wide = widths.count > 2
+    let contents = VStack(spacing: 0) {
+      ForEach(rows.indices, id: \.self) { i in
+        HStack(alignment: .top, spacing: 0) {
+          ForEach(widths.indices, id: \.self) { col in
+            let raw = rows[i].indices.contains(col) ? rows[i][col] : ""
+            let position = align.indices.contains(col) ? align[col] : "left"
+            let edge: Alignment = position == "right" ? .trailing : position == "center" ? .center : .leading
+            Text(inlineRendered(raw))
+              .font(.system(size: 13, weight: i == 0 ? .semibold : .regular))
+              .monospacedDigit()
+              .multilineTextAlignment(position == "right" ? .trailing : position == "center" ? .center : .leading)
               .fixedSize(horizontal: false, vertical: true)
-              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(.horizontal, 8).padding(.vertical, 6)
+              .frame(maxWidth: .infinity, alignment: edge)
+              .frame(width: wide ? widths[col] : nil)
           }
         }
-        // 表头分隔线：显式矩形（Divider 在此环境几乎不可见）
-        Rectangle()
-          .fill(Color.primary.opacity(0.3))
-          .frame(height: 1)
-      }
-      ForEach(Array(rows.indices.dropFirst()), id: \.self) { rowIndex in
-        HStack(alignment: .firstTextBaseline, spacing: 14) {
-          ForEach(0..<columnCount, id: \.self) { column in
-            Text(inlineRendered(rows[rowIndex].indices.contains(column) ? rows[rowIndex][column] : ""))
-              .font(.system(size: 14))
-              .fixedSize(horizontal: false, vertical: true)
-              .frame(maxWidth: .infinity, alignment: .leading)
-          }
-        }
+        .background(Color.primary.opacity(i == 0 ? 0.065 : i.isMultiple(of: 2) ? 0.025 : 0))
+        if i + 1 < rows.count { Divider() }
       }
     }
-    .padding(.vertical, 2)
+    .clipShape(RoundedRectangle(cornerRadius: 7))
+    .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.primary.opacity(0.12)))
+    if wide { ScrollView(.horizontal) { contents }.fixedSize(horizontal: false, vertical: true) }
+    else { contents }
   }
 
   /// 块级公式：SwiftMath 原生排版（CoreText 同步布局，替换 WKWebView/KaTeX）
@@ -544,11 +576,11 @@ struct AIMessageTextView: View, Equatable {
       case .code(_, let code):
         let codeHeight = boundingHeight(
           code.isEmpty ? " " : code,
-          font: .monospacedSystemFont(ofSize: 13, weight: .regular),
-          width: max(available - 16, 20),
-          lineSpacing: 0
+          font: AICodeBlockView.codeFont,
+          width: max(available - 24, 20),
+          lineSpacing: AICodeBlockView.codeSpacing
         )
-        heights.append(25 + 1 + 16 + codeHeight)
+        heights.append(32 + 1 + 20 + codeHeight)
       }
     }
     return max(1, heights.reduce(0, +) + CGFloat(max(heights.count - 1, 0)) * 8)
@@ -561,7 +593,7 @@ struct AIMessageTextView: View, Equatable {
       switch block {
       case .line(let line):
         heights.append(estimatedLineHeight(line, width: width))
-      case .table(let rows):
+      case .table(let rows, _):
         heights.append(estimatedTableHeight(rows, width: width))
       case .math(let source):
         let measured = SwiftMathRenderer.measure(latex: source, fontSize: 15, displayMode: true)
@@ -628,17 +660,17 @@ struct AIMessageTextView: View, Equatable {
   }
 
   private static func estimatedTableHeight(_ rows: [[String]], width: CGFloat) -> CGFloat {
-    let columnCount = max(rows.map(\.count).max() ?? 0, 1)
-    let columnWidth = max((width - CGFloat(columnCount - 1) * 14) / CGFloat(columnCount), 20)
-    var height: CGFloat = 4
-    for (rowIndex, row) in rows.enumerated() {
-      let font = NSFont.systemFont(ofSize: 14, weight: rowIndex == 0 ? .semibold : .regular)
-      let rowHeight = (0..<columnCount).map { column in
-        boundingHeight(row.indices.contains(column) ? row[column] : " ", font: font, width: columnWidth, lineSpacing: 0)
-      }.max() ?? 17
-      height += rowHeight
-      if rowIndex == 0 { height += 1 }
-      if rowIndex < rows.count - 1 { height += 4 }
+    let widths = tableWidths(rows)
+    let wide = widths.count > 2
+    var height: CGFloat = wide ? 16 : 2
+    for (index, row) in rows.enumerated() {
+      let font = NSFont.systemFont(ofSize: 13, weight: index == 0 ? .semibold : .regular)
+      let tallest = widths.indices.map { col in
+        let available = wide ? widths[col] : width / CGFloat(widths.count)
+        return boundingHeight(row.indices.contains(col) ? row[col] : " ", font: font,
+          width: max(available - 16, 20), lineSpacing: 0)
+      }.max() ?? 16
+      height += tallest + 13
     }
     return height
   }
@@ -689,14 +721,29 @@ struct AICodeBlockView: View {
   let language: String?
   let code: String
   var allowsTextSelection = true
+  @Environment(\.colorScheme) private var scheme
   @State private var didCopy = false
+  // Keep the font private to the transcript. No installation or global registration.
+  static let codeSpacing: CGFloat = 3
+  static let codeFont: NSFont = {
+    let fallback = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+    guard let url = Bundle.main.url(forResource: "JetBrainsMono", withExtension: "woff2", subdirectory: "dist"),
+      let data = try? Data(contentsOf: url),
+      let faces = CTFontManagerCreateFontDescriptorsFromData(data as CFData) as? [CTFontDescriptor]
+    else { return fallback }
+    return faces.lazy.map { CTFontCreateWithFontDescriptor($0, 13, nil) as NSFont }
+      .first { $0.fontName == "JetBrainsMono-Regular" } ?? fallback
+  }()
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack {
-        Text(language ?? "code")
-          .font(.caption2)
-          .foregroundStyle(.secondary)
+        Image(systemName: "chevron.left.forwardslash.chevron.right")
+          .foregroundStyle(Color.accentColor)
+          .font(.system(size: 12, weight: .semibold))
+        Text(Self.displayName(language))
+          .font(.system(size: 12, weight: .semibold))
+          .lineLimit(1)
         Spacer()
         Button {
           let pasteboard = NSPasteboard.general
@@ -711,27 +758,61 @@ struct AICodeBlockView: View {
         .buttonStyle(.plain)
         .help("复制代码")
       }
-      .padding(.horizontal, 8)
-      .padding(.vertical, 4)
+      .padding(.horizontal, 12)
+      .frame(height: 32)
+      .background(Color.primary.opacity(0.035))
       Divider()
       AIAttributedTextView(text: codeAttributedText, isSelectable: allowsTextSelection)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(8)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
     }
-    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+    .background(scheme == .dark ? Color(red: 0.125, green: 0.141, blue: 0.169) : Color(red: 0.965, green: 0.973, blue: 0.98))
+    .clipShape(RoundedRectangle(cornerRadius: 9))
+    .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.primary.opacity(0.1)))
+  }
+
+  static func displayName(_ language: String?) -> String {
+    guard let name = language?.split(separator: " ").first?.lowercased() else { return "Text" }
+    switch name {
+    case "js", "javascript": return "JavaScript"
+    case "ts", "typescript": return "TypeScript"
+    case "py", "python": return "Python"
+    case "cpp", "c++": return "C++"
+    case "sh", "zsh", "bash": return "Shell"
+    case "json", "xml", "cuda", "sql", "css", "html", "yaml": return name.uppercased()
+    default: return name.prefix(1).uppercased() + name.dropFirst()
+    }
   }
 
   private var codeAttributedText: NSAttributedString {
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineBreakMode = .byWordWrapping
-    return NSAttributedString(
+    paragraph.lineSpacing = Self.codeSpacing
+    let value = NSMutableAttributedString(
       string: code,
       attributes: [
-        .font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular),
+        .font: Self.codeFont,
+        .ligature: 0,
         .foregroundColor: NSColor.labelColor,
         .paragraphStyle: paragraph,
       ]
     )
+    guard let language, !language.isEmpty, value.length < 100_000 else { return value }
+    let colors: [NSColor] = scheme == .dark
+      ? [.systemMint, .secondaryLabelColor, .systemCyan, .systemOrange, .systemPurple]
+      : [NSColor(red: 0.02, green: 0.43, blue: 0.33, alpha: 1), .secondaryLabelColor,
+         NSColor(red: 0.09, green: 0.35, blue: 0.76, alpha: 1),
+         NSColor(red: 0.66, green: 0.30, blue: 0.05, alpha: 1), .systemPurple]
+    let pattern = ##"("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(//[^\n]*|#[^\n]*)|\b(import|from|let|var|func|def|return|if|else|for|while|in|switch|case|class|struct|public|private|int|void|float|double|const|auto|function|async|await|__global__|__device__|__shared__)\b|\b(\d+(?:\.\d+)?|true|false|nil|null)\b|(\w+)(?=\()"##
+    guard let tokens = try? NSRegularExpression(pattern: pattern) else { return value }
+    tokens.enumerateMatches(in: code, range: NSRange(location: 0, length: value.length)) { match, _, _ in
+      guard let match else { return }
+      for i in colors.indices where match.range(at: i+1).location != NSNotFound {
+        value.addAttribute(.foregroundColor, value: colors[i], range: match.range)
+      }
+    }
+    return value
   }
 }
 

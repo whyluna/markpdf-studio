@@ -2,15 +2,19 @@ import PDFKit
 import SwiftUI
 
 /// PDF 侧栏（FR-3.3/4.5）：缩略图 / 书签（文档大纲 + 用户书签）/ 标注列表。
-/// 分段控件对齐设计稿 `.seg`。
+/// 视图选择器由右栏标题行持有，切换 AI 后保留选中的 PDF 工具。
 struct PDFSidebarView: View {
   let url: URL
   @EnvironmentObject private var pdfStore: PDFReaderStore
   @EnvironmentObject private var bookmarksStore: PDFBookmarksStore
-  @EnvironmentObject private var annotationStore: PDFAnnotationStore
-  @State private var segment = Segment.bookmarks
+  let segment: Segment
 
-  private enum Segment: String, CaseIterable, Identifiable {
+  init(url: URL, segment: Segment = .bookmarks) {
+    self.url = url
+    self.segment = segment
+  }
+
+  enum Segment: String, CaseIterable, Identifiable {
     case bookmarks
     case thumbnails
     case annotations
@@ -29,21 +33,6 @@ struct PDFSidebarView: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      Picker("面板", selection: $segment) {
-        ForEach(Segment.allCases) { segment in
-          // 标注段显示计数（对齐设计稿 "标注 5"；读 Store 缓存，不在 body 重扫文档）
-          if segment == .annotations {
-            Text("标注 \(annotationStore.annotationItemsSnapshot.count)").tag(segment)
-          } else {
-            Text(segment.title).tag(segment)
-          }
-        }
-      }
-      .pickerStyle(.segmented)
-      .font(.system(size: AppTypography.secondary, weight: .medium))
-      .labelsHidden()
-      .padding(10)
-      Divider()
       switch segment {
       case .thumbnails:
         PDFThumbnailListView()
@@ -145,12 +134,12 @@ struct PDFSidebarView: View {
           }
         }
       }
-      // 当前节跟随：滚动实时跟页，激活项滚到可见（anchor: nil 最小滚动不惊扰）
-      .onChange(of: activeOutlineEntryID) { _, activeID in
-        guard let activeID else { return }
-        withAnimation(.easeOut(duration: 0.15)) {
-          proxy.scrollTo(activeID)
-        }
+      // Keep highlighting live, but follow only the last section of a fast fling.
+      .task(id: activeOutlineEntryID) {
+        guard let activeID = activeOutlineEntryID else { return }
+        do { try await Task.sleep(for: .milliseconds(90)) } catch { return }
+        guard !Task.isCancelled else { return }
+        proxy.scrollTo(activeID)
       }
     }
   }
@@ -290,13 +279,12 @@ private struct PDFThumbnailListView: View {
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity)
       }
-      .onAppear {
-        proxy.scrollTo(pdfStore.currentPage, anchor: .center)
-      }
-      .onChange(of: pdfStore.currentPage) { page in
-        withAnimation(.easeOut(duration: 0.15)) {
-          proxy.scrollTo(page, anchor: .center)
-        }
+      .task(id: pdfStore.currentPage) {
+        let page = pdfStore.currentPage
+        guard page > 0 else { return }
+        do { try await Task.sleep(for: .milliseconds(90)) } catch { return }
+        guard !Task.isCancelled, page == pdfStore.currentPage else { return }
+        proxy.scrollTo(page)
       }
     }
   }
@@ -325,13 +313,15 @@ private struct ThumbnailCell: View {
             .aspectRatio(0.72, contentMode: .fit)
         }
       }
-      .frame(width: 116)
+      // The placeholder and the loaded image must occupy the same scroll extent.
+      .frame(width: 116, height: 161)
       .background(Color.white)
+      .shadow(color: .black.opacity(0.10), radius: 3, y: 1)
       .overlay(
         RoundedRectangle(cornerRadius: 3)
           .stroke(
             isCurrent ? Color.accentColor : Color.primary.opacity(0.15),
-            lineWidth: isCurrent ? 2.5 : 1
+            lineWidth: isCurrent ? 2 : 0.5
           )
       )
       Text("\(pageNumber)")
@@ -387,9 +377,30 @@ private final class ThumbnailCache: ObservableObject {
 }
 
 #Preview {
-  PDFSidebarView(url: URL(fileURLWithPath: "/tmp/demo.pdf"))
+  PDFSidebarView(url: URL(fileURLWithPath: "/tmp/demo.pdf"), segment: .bookmarks)
     .environmentObject(PDFReaderStore())
     .environmentObject(PDFBookmarksStore())
     .environmentObject(PDFAnnotationStore())
     .frame(width: 266, height: 480)
+}
+
+struct PDFSidebarPicker: View {
+  @Binding var segment: PDFSidebarView.Segment
+  @EnvironmentObject private var annotations: PDFAnnotationStore
+
+  var body: some View {
+    Picker("面板", selection: $segment) {
+      ForEach(PDFSidebarView.Segment.allCases) { item in
+        switch item {
+        case .bookmarks: Text("大纲与书签").tag(item)
+        case .annotations: Text("标注 \(annotations.annotationItemsSnapshot.count)").tag(item)
+        default: Text(item.title).tag(item)
+        }
+      }
+    }
+    .labelsHidden()
+    .pickerStyle(.menu)
+    .controlSize(.small)
+    .fixedSize()
+  }
 }

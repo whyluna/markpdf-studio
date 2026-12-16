@@ -137,7 +137,7 @@ final class AnnotationWriterTests: XCTestCase {
   // MARK: - 降级路径失败保留救援文件（回归）
 
   /// 注入用 FileManager：replaceItemAt（经 ObjC 底层 replaceItem(at:...resultingItemURL:)）
-  /// 与 moveItem 强制失败，确定性地驱动写回进入降级路径并在 moveItem 处失败
+  /// 模拟系统拒绝替换原件。
   private final class ReplaceAndMoveFailFileManager: FileManager {
     override func replaceItem(
       at originalItemURL: URL,
@@ -154,20 +154,24 @@ final class AnnotationWriterTests: XCTestCase {
     }
   }
 
-  /// 回归：降级路径 moveItem 失败时必须保留 tmp——原文件已被降级路径移除，
-  /// tmp 是唯一含最新标注的完整副本（此前 defer 无条件清理会连 tmp 一起删掉，标注全部丢失）
-  func testFallbackMoveFailurePreservesTmpRescueFile() throws {
+  /// 替换失败时原件与救援副本都应保留，再次尝试也不能覆盖第一次救援内容。
+  func testRejectedReplacementPreservesOriginalAndRescueFile() throws {
     let (doc, url) = try makePDF(named: "rescue.pdf")
+    let saved = try Data(contentsOf: url)
     doc.page(at: 0)?.addAnnotation(highlightAnnotation())
 
     let failingWriter = LiveAnnotationWriter(fileManager: ReplaceAndMoveFailFileManager())
     XCTAssertThrowsError(try failingWriter.writeBack(document: doc, to: url))
 
-    // 最坏场景：原文件已被降级路径移除，tmp 必须保留且为含标注的完整 PDF（救援文件）
     let tmpURL = url.deletingLastPathComponent()
       .appendingPathComponent(".\(url.lastPathComponent).tmp")
-    XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    XCTAssertEqual(try Data(contentsOf: url), saved)
     XCTAssertTrue(FileManager.default.fileExists(atPath: tmpURL.path), "降级失败必须保留 tmp 救援文件")
+    let firstRescue = try Data(contentsOf: tmpURL)
+    doc.page(at: 0)?.addAnnotation(highlightAnnotation())
+    XCTAssertThrowsError(try failingWriter.writeBack(document: doc, to: url))
+    XCTAssertEqual(try Data(contentsOf: url), saved)
+    XCTAssertEqual(try Data(contentsOf: tmpURL), firstRescue)
     let rescued = PDFDocument(url: tmpURL)
     XCTAssertEqual(rescued?.page(at: 0)?.annotations.count ?? -1, 1, "tmp 应为含最新标注的完整 PDF")
   }

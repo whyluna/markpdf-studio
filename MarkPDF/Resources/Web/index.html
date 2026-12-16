@@ -6,17 +6,25 @@
 <title>MarkPDF 编辑器内核</title>
 <style>
 :root{
+  --gutter:clamp(20px,4vw,48px);--editor-content-width:830px;--editor-outer:830px;
+  --link:#0968bd;--code-bar:#f0f3f8;--code-ink:#24334b;--rule:#dce2ea;
+  --table-head:#f2f5f9;--table-stripe:#fafbfd;--table-ink:#28364a;
+  --tok-type:#006e89;--tok-op:#52617a;--tok-add:#147447;--tok-del:#b52532;
   --win-bg:#ffffff; --text:#1d1d1f; --text2:#6e6e73; --text3:#aeaeb2;
   --border:#e2e2e6; --sel:rgba(10,132,255,.15); --accent:#0a84ff; --code-bg:#f6f8fa;
-  --tok-k:#cf222e; --tok-s:#0a3069; --tok-c:#6e7781; --tok-f:#8250df; --tok-n:#0550ae; --tok-v:#953800;
+  --tok-k:#175ac5; --tok-s:#047257; --tok-c:#64748b; --tok-f:#7041be; --tok-n:#ad4c0c; --tok-v:#95521d;
   --editor-font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue","PingFang SC",sans-serif;
-  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+  --mono:"MarkPDF Mono",ui-monospace,"SF Mono",Menlo,"PingFang SC",monospace;
+  --code-size:.9em;--code-leading:1.7;--line-no:#8592a5;
   --hl:rgba(255,212,59,.4);
 }
 [data-theme="dark"]{
+  --link:#85beff;--code-bar:#272e39;--code-ink:#dfe7f3;--rule:#39414e;--line-no:#8996a8;
+  --table-head:#282e38;--table-stripe:#22252b;--table-ink:#e4edf7;
+  --tok-type:#72d5db;--tok-op:#b7c5da;--tok-add:#87d69b;--tok-del:#ff9999;
   --win-bg:#1e1e21; --text:#f5f5f7; --text2:#a1a1a6; --text3:#6c6c70;
-  --border:#3c3c41; --sel:rgba(10,132,255,.35); --accent:#0a84ff; --code-bg:#282c34;
-  --tok-k:#c678dd; --tok-s:#98c379; --tok-c:#7f848e; --tok-f:#61afef; --tok-n:#d19a66; --tok-v:#e06c75;
+  --border:#3c3c41; --sel:rgba(10,132,255,.35); --accent:#0a84ff; --code-bg:#20242b;
+  --tok-k:#86bafa; --tok-s:#82d7b1; --tok-c:#95a4bb; --tok-f:#c3a2ff; --tok-n:#ffb47a; --tok-v:#e7bc8a;
   --hl:rgba(255,197,23,.27);
 }
 *{margin:0;padding:0;box-sizing:border-box}
@@ -43,23 +51,44 @@ body{display:flex;flex-direction:column}
 
 /* ---------- 所见即所得装饰样式 ---------- */
 /* CM6 行元素禁止垂直 margin（不计入 offsetHeight，会造成坐标映射累积漂移），垂直间距一律用 padding */
-.cm-h1{font-size:26px;font-weight:700;border-bottom:1px solid color-mix(in srgb,var(--border) 70%,transparent);padding:6px 0 9px}
-.cm-h2{font-size:20px;font-weight:650;padding:18px 0 2px}
-.cm-h3{font-size:17px;font-weight:600;padding:12px 0 2px}
-.cm-h4,.cm-h5,.cm-h6{font-size:16px;font-weight:600;padding:8px 0 2px}
+/* Layout is relative to each WKWebView, including split panes. */
+.cm-content > .cm-line,.cm-toc,.cm-table-widget,.code-panel,.cm-math-display,.cm-mermaid,.cm-disclosure{
+  width:100%;max-width:var(--editor-content-width);margin-inline:auto;
+}
+.cm-content > .cm-line:not(.cm-codeblock-line,.cm-table-line,.cm-quote-line,.cm-callout){padding-inline:0}
+.full-tables .cm-table-widget,.full-tables .cm-content > .cm-table-line{max-width:100%}
+[data-mode="source"] .cm-content{font-family:var(--mono);tab-size:4}
+.cm-content .cm-line:is(.cm-h1,.cm-h2,.cm-h3,.cm-h4,.cm-h5,.cm-h6){
+  font-weight:650;line-height:1.38;letter-spacing:-.015em;padding:0.55em 0 .22em;
+}
+.cm-content .cm-line.cm-h1{font-size:1.875em;font-weight:730;padding-top:.2em}
+.cm-content .cm-h2{font-size:1.5em;border-bottom:1px solid var(--rule)}
+.cm-content .cm-h3{font-size:1.1875em}
+.cm-content .cm-h4{font-size:1.063em}
+.cm-content .cm-h5,.cm-content .cm-h6{font-size:1em;color:var(--text2)}
+.cm-content .cm-hidden-def{height:0;line-height:0;overflow:hidden}
+.cm-content .cm-footnote-def{font-size:.875em}
+.cm-content .cm-footnote-def::before{content:attr(data-number);font-weight:600;color:var(--link)}
+.cm-disclosure{font-size:.9em;color:var(--text2);border:1px solid var(--rule);padding:9px 14px;border-radius:8px}
+.cm-disclosure summary{cursor:pointer;font-weight:600}
+.cm-disclosure pre{font:inherit;white-space:pre-wrap;padding-top:8px}
+.cm-key{font: .85em var(--mono);padding:1px 5px;border:1px solid var(--rule);border-bottom-width:2px;border-radius:4px}
 .cm-strong{font-weight:650}
 .cm-em{font-style:italic}
 .cm-strike{text-decoration:line-through;color:var(--text2)}
 .cm-inline-code{
-  font-family:var(--mono);font-size:.87em;background:var(--code-bg);
-  border-radius:5px;padding:1px 5px;color:var(--text);
+  font:450 .87em/1.5 var(--mono);font-variant-ligatures:none;
+  background:color-mix(in srgb,var(--link) 6%,var(--win-bg));color:var(--code-ink);
+  border-radius:5px;padding:1px 5px;box-decoration-break:clone;-webkit-box-decoration-break:clone;
 }
-.cm-link{color:var(--accent);border-bottom:1px dashed var(--accent)}
+.cm-link{color:var(--link);text-decoration:none}
+.cm-reading .cm-link,.cm-mod-down .cm-link{cursor:pointer}
+.cm-link:hover{text-decoration:underline;text-underline-offset:3px}
 /* 按住 ⌘：链接变为可点击形态 */
 .cm-mod-down .cm-link{cursor:pointer;text-decoration:underline;border-bottom-color:transparent}
 .cm-image{color:var(--accent)}
 .cm-quote-line{
-  border-left:3px solid var(--text3);background:transparent;
+  border-left:3px solid var(--rule);background:color-mix(in srgb,var(--code-bg) 55%,transparent);
   color:var(--text2);padding-left:14px;
 }
 /* Callout 高亮块（P1-2）：按行着色（行首尾圆角拼成整块），保留块内富文本渲染。
@@ -105,54 +134,84 @@ body{display:flex;flex-direction:column}
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:4px;
 }
 .cm-toc-item:hover{color:var(--text);background:var(--sel)}
-/* 代码块：四周描边 + 浅灰底（对齐表格边框风格）。
-   底色必须半透明：不透明底色会盖住 drawSelection 选层高亮（框内看不到选区） */
-.cm-codeblock-line{
-  font-family:var(--mono);font-size:13.5px;line-height:1.55;background:rgba(175,184,193,.13);
-  border-left:1px solid var(--border);border-right:1px solid var(--border);
-  padding-left:14px;padding-right:14px;
+/* The same text metrics in code widgets and editable source keep lines aligned. */
+.cm-content .cm-codeblock-line,.cm-content .cm-table-line,.code-body{
+  font:420 var(--code-size)/var(--code-leading) var(--mono);font-variant-ligatures:none;
+  font-variant-numeric:tabular-nums slashed-zero;letter-spacing:normal;tab-size:4;
+  background:var(--code-bg);color:var(--code-ink);padding-inline:18px;
 }
-[data-theme="dark"] .cm-codeblock-line{background:rgba(148,158,180,.12)}
-/* 头部语言栏：badge 固定高度决定栏高（消除真机 CJK 字体行盒把栏撑高的不确定性）；
-   左右 15px 使内容对齐代码 16px（边框 box-sizing 占 1px） */
-.cm-codeblock-first{
-  border-top:1px solid var(--border);border-bottom:1px solid var(--border);
-  border-radius:6px 6px 0 0;padding:0 15px;
+.cm-content .cm-codeblock-line,.cm-content .cm-table-line{border-inline:1px solid var(--rule)}
+.cm-content .cm-codeblock-first{border-radius:11px 11px 0 0;border-top:1px solid var(--rule);padding-top:8px}
+.cm-content .cm-codeblock-last{border-radius:0 0 11px 11px;border-bottom:1px solid var(--rule);padding-bottom:8px}
+.code-panel{
+  border:1px solid var(--rule);border-radius:11px;background:var(--code-bg);overflow:hidden;contain:inline-size;
+  box-shadow:0 1px 2px #101c3006;--gutter-code:calc(var(--digits,2)*1ch + 15px);
 }
-/* 末尾 fence 行：渲染态被 .cm-fence-end widget 收起为底部留白；编辑态 ``` 源码行正常显示。
-   零行高只对渲染态生效——否则编辑态 ``` 被压成 0 高、与上一行重叠（:has 区分两态） */
-.cm-codeblock-last{
-  border-bottom:1px solid var(--border);border-radius:0 0 6px 6px;
+.code-toolbar,.block-tools,.block-tool,.code-language{display:flex;align-items:center}
+.code-toolbar{
+  justify-content:space-between;gap:8px;min-height:37px;padding:4px 10px 4px 16px;
+  background:var(--code-bar);border-bottom:1px solid var(--rule);color:var(--code-ink);
+  font:570 13px/1.3 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+  user-select:none;-webkit-user-select:none;
 }
-.cm-codeblock-last:has(.cm-fence-end){padding-top:14px;padding-bottom:0;line-height:0}
-.cm-codeblock-last:not(:has(.cm-fence-end)){padding-bottom:8px}
-/* 语言栏：固定 28px 高，左 python▾ 语言选择、右复制图标按钮，垂直居中、两端对齐 */
-.cm-fence-badge{
-  display:inline-flex;align-items:center;justify-content:space-between;width:100%;height:28px;
+.code-language{position:relative;gap:7px;min-width:0;font-size:14px}
+.language-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.block-tool svg,.code-language svg{flex:none;width:16px;height:16px;stroke:currentColor;stroke-width:1.6;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.code-language svg{color:var(--tok-k);width:18px;height:18px;stroke-width:1.8}
+.code-language.editable:after{content:"";width:5px;height:5px;flex:none;transform:translateY(-1px) rotate(45deg);
+  border:solid var(--tok-c);border-width:0 1.4px 1.4px 0;margin-right:3px}
+.code-picker{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.code-language.editable{min-height:27px}
+.code-language.editable:hover,.code-language:has([aria-expanded="true"]){color:var(--link)}
+.language-list{
+  position:fixed;z-index:1000;width:min(196px,calc(100vw - 16px));height:268px;padding:5px;
+  overflow-y:auto;overscroll-behavior:contain;border:1px solid var(--rule);border-radius:11px;
+  outline:none;background:var(--win-bg);color:var(--text);box-shadow:0 6px 24px #10182625,0 1px 4px #10182612;
+  font:450 15px/32px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+  -webkit-user-select:none;user-select:none;
 }
-.cm-fence-lang-wrap{position:relative;display:inline-flex;align-items:center}
-.cm-fence-label{
-  font-family:var(--editor-font);font-size:13.5px;font-weight:500;line-height:1;
-  color:var(--text2);background:transparent;border-radius:5px;padding:3px 8px;cursor:pointer;
+.language-option{position:relative;padding:0 12px 0 29px;border-radius:6px;cursor:pointer}
+.language-option[aria-selected="true"]::before{content:"✓";position:absolute;left:9px;font-weight:650}
+.language-option.active{color:#fff;background:#0768dc}
+[data-theme="dark"] .language-list{background:var(--code-bar);color-scheme:dark}
+.code-language:focus-within,.block-tool:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.block-tools{gap:3px;flex:none}
+.block-tool{
+  justify-content:center;gap:4px;border:0;color:var(--tok-c);background:none;font:500 12px/1 -apple-system,sans-serif;
+  min-width:28px;min-height:26px;padding:4px 6px;cursor:pointer;border-radius:6px;white-space:nowrap;
 }
-.cm-fence-lang-wrap:hover .cm-fence-label{color:var(--text);background:var(--sel)}
-/* 隐形原生 select 覆盖 label；font-size 决定弹出 option 菜单的字号（此前默认过小） */
-.cm-fence-lang{
-  position:absolute;inset:0;opacity:0;cursor:pointer;
-  appearance:none;-webkit-appearance:none;border:none;font-size:14px;
+.copy-code{min-width:60px;margin-left:8px;position:relative}
+.copy-code:before{content:"";position:absolute;left:-6px;width:1px;height:14px;background:var(--rule)}
+.copy-code:disabled{color:var(--tok-add)}
+.block-tool:hover,.block-tool:focus-visible{color:var(--code-ink);background:var(--win-bg)}
+.clipboard-source{position:fixed;left:-2000px;top:0}
+.code-body{padding-block:14px;overflow-x:auto;overscroll-behavior-x:contain;counter-reset:line}
+.code-row{
+  display:block;min-height:1lh;font:inherit;white-space:break-spaces;overflow-wrap:anywhere;
+  word-break:normal;counter-increment:line;position:relative;
 }
-/* 复制：图标按钮（无文字），低调灰、hover 浅底、已复制态显强调色对勾 */
-.cm-fence-copy{
-  display:inline-flex;align-items:center;justify-content:center;
-  color:var(--text2);background:transparent;border:none;border-radius:5px;
-  padding:4px;cursor:pointer;
+.code-row::before{content:counter(line);display:none;user-select:none;-webkit-user-select:none;
+  box-sizing:border-box;position:absolute;left:0;top:0;bottom:0;width:var(--gutter-code);padding-right:12px;text-align:right;
+  font-size:.94em;line-height:inherit;color:var(--line-no);border-right:1px solid var(--rule)}
+:is(.show-numbers .code-panel:not([data-numbers="off"]),.code-panel[data-numbers="on"]) .code-row{padding-left:calc(var(--gutter-code) + 14px)}
+:is(.show-numbers .code-panel:not([data-numbers="off"]),.code-panel[data-numbers="on"]) .code-row::before{display:block}
+:is(.no-wrap .code-panel:not([data-wrap="on"]),.code-panel[data-wrap="off"]) .code-row{white-space:pre;overflow-wrap:normal;min-width:max-content}
+:is(.show-numbers .code-panel:not([data-numbers="off"]),.code-panel[data-numbers="on"]) .toggle-numbers,
+:is(html:not(.no-wrap) .code-panel:not([data-wrap="off"]),.code-panel[data-wrap="on"]) .toggle-wrap{
+  color:var(--tok-k);background:color-mix(in srgb,var(--tok-k) 9%,transparent)
 }
-.cm-fence-copy:hover{color:var(--text);background:var(--sel)}
-.cm-fence-copy.copied{color:var(--accent)}
-.cm-fence-copy svg{display:block}
-.cm-fence-end{display:inline-block;height:0;vertical-align:top}
-/* 代码首行与语言栏的间距 */
-.cm-codeblock-first + .cm-codeblock-line{padding-top:10px}
+.code-row.added,.code-row.removed{background:color-mix(in srgb,currentColor 7%,transparent);border-radius:3px}
+.code-row.added{color:var(--tok-add)}.code-row.removed{color:var(--tok-del)}
+.syntax-key{color:var(--tok-k);font-weight:600}
+.syntax-function{color:var(--tok-f)}
+.syntax-number{color:var(--tok-n)}
+.syntax-type{color:var(--tok-type)}
+.syntax-string{color:var(--tok-s)}
+.syntax-property{color:var(--tok-v)}
+.syntax-comment{color:var(--tok-c)}
+.syntax-op{color:var(--tok-op)}
+.syntax-add{color:var(--tok-add)}
+.syntax-del{color:var(--tok-del)}
 .cm-task-checkbox{
   width:15px;height:15px;margin-right:7px;accent-color:var(--accent);
   vertical-align:-2px;cursor:pointer;
@@ -200,18 +259,51 @@ body{display:flex;flex-direction:column}
 /* 渲染图片（FR-2.3）：不留内边距，紧凑排布 */
 .cm-rendered-image{max-width:100%;border-radius:6px;display:block;padding:0}
 .cm-image-broken{color:var(--text3);font-size:13px;padding:0}
-.cm-table-line{font-family:var(--mono);font-size:13.5px}
-/* 渲染态表格（对齐设计稿 .mdwrap table；Widget 根元素用 padding 代替垂直 margin） */
-.cm-table-widget{padding:8px 0;overflow-x:auto;cursor:default}
-.cm-table-widget table{width:100%;border-collapse:collapse;font-size:14px}
-.cm-table-widget th,.cm-table-widget td{border:1px solid color-mix(in srgb,var(--border) 75%,transparent);padding:7px 11px;text-align:left}
-/* 屏幕上的宽表横向滚动，打印仍按纸张宽度自动布局。 */
-@media screen{
-  .cm-table-widget{contain:inline-size}
-  .cm-table-widget th,.cm-table-widget td{min-width:6em}
+/* Research tables: strong horizontal rhythm, quiet column separators. */
+.cm-table-widget{position:relative;padding:8px 0;cursor:text;contain:inline-size}
+.table-scroll{max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;border:1px solid var(--rule);border-radius:8px;background:var(--win-bg)}
+.cm-table-widget[data-more-left]::before,.cm-table-widget[data-more-right]::after{
+  content:"";position:absolute;inset-block:9px;width:25px;border-radius:7px 0 0 7px;pointer-events:none;z-index:2;
+  background:linear-gradient(to right,var(--win-bg),transparent);
 }
-.cm-table-widget th{background:var(--code-bg);font-weight:600}
-.cm-table-widget tbody tr:nth-child(even) td{background:color-mix(in srgb,var(--code-bg) 45%,transparent)}
+.cm-table-widget[data-more-left]::before{left:1px}
+.cm-table-widget[data-more-right]::after{right:1px;transform:scaleX(-1)}
+.table-scroll:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.table-scroll,.code-body{-webkit-user-select:text;user-select:text}
+.cm-table-widget table{
+  width:100%;min-width:var(--table-measure);border-spacing:0;table-layout:auto;font-size:.9375em;line-height:1.58;
+  font-variant-numeric:tabular-nums;white-space:normal;word-break:normal;overflow-wrap:normal;
+}
+.cm-table-widget :is(th,td){
+  min-width:var(--min-cell,6em);padding:10px 14px;text-align:left;vertical-align:top;
+  border-right:1px solid color-mix(in srgb,var(--rule) 46%,transparent);
+}
+.cm-table-widget :is(th,td):last-child{border-right:none}
+.cm-table-widget th{background:var(--table-head);color:var(--table-ink);font-weight:650;vertical-align:middle}
+.cm-table-widget thead + tbody td,.cm-table-widget tbody tr + tr td{border-top:1px solid var(--rule)}
+.cm-table-widget tbody tr:nth-child(even){background:var(--table-stripe)}
+.cm-table-widget tbody tr:hover{background:color-mix(in srgb,var(--link) 5%,var(--win-bg))}
+.table-tools{position:absolute;right:8px;top:-16px;opacity:0;pointer-events:none;
+  border-radius:6px;border:1px solid var(--rule);background:var(--win-bg);box-shadow:0 2px 6px #0001}
+.cm-table-widget:hover .table-tools,.table-tools:focus-within{opacity:1;pointer-events:auto}
+table .cm-link{overflow-wrap:break-word}
+.cm-reading .table-scroll{max-height:74vh}
+.cm-reading .cm-table-widget th{position:sticky;top:0;z-index:1;box-shadow:0 1px var(--rule)}
+.cm-reference{color:var(--link);font-weight:550;font-variant-numeric:tabular-nums}
+@media print {
+  html,body,.cm-content{background:white!important;color:#16181b!important;--gutter:0px;--editor-content-width:100%}
+  .cm-editor .cm-content{padding:0!important;max-width:100%!important;font-size:12pt!important}
+  .cm-editor .cm-scroller,.table-scroll,.code-panel,.code-body,.cm-math-display{overflow:visible!important;max-height:none!important;contain:none}
+  .cm-table-widget{contain:none;padding:5pt 0}
+  .cm-table-widget table{min-width:0;font-size:9pt;table-layout:fixed;overflow-wrap:anywhere}
+  .cm-table-widget :is(th,td){min-width:0!important;padding:5pt;overflow-wrap:anywhere!important}
+  .cm-table-widget th{position:static!important}
+  thead{display:table-header-group}
+  tr,.code-row{break-inside:avoid}
+  .code-row{white-space:pre-wrap!important;overflow-wrap:anywhere!important;min-width:0!important}
+  .cm-h1,.cm-h2,.cm-h3,.code-toolbar{break-after:avoid}
+  .block-tools,.code-picker{display:none}
+}
 /* KaTeX 公式（FR-2.4）。widget 根元素用 padding 代替垂直 margin（margin 不计入 offsetHeight） */
 .cm-math-display{padding:8px 0;overflow-x:auto}
 .cm-math-display .katex-display{margin:0}

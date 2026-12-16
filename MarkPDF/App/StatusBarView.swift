@@ -18,6 +18,9 @@ struct StatusBarView: View {
       } else if let tab = tabStore.activeGroup.activeTab, activeKind == .image {
         Text(tab.title)
       }
+      if let editor = tabStore.activeEditorStore {
+        MarkdownSaveIndicator(store: editor)
+      }
       Spacer()
       switch activeKind {
       case .pdf:
@@ -71,16 +74,46 @@ struct StatusBarView: View {
 private struct MarkdownStatusView: View {
   @ObservedObject var store: EditorStore
 
+  @EnvironmentObject private var settings: SettingsStore
+  @State private var details = false
+
   var body: some View {
-    // FR-2.8：字数 / 字符 / 预计阅读时长
-    Text("\(store.stats.words.formatted()) 字 · \(store.stats.characters.formatted()) 字符 · 约 \(store.stats.readingMinutes) 分钟")
+    Button("\(store.stats.words.formatted()) 字 · 约 \(store.stats.readingMinutes) 分钟") { details.toggle() }
+      .buttonStyle(.plain)
+      .monospacedDigit()
+      .popover(isPresented: $details) {
+        VStack(alignment: .leading, spacing: 8) {
+          Text("文档统计").font(.headline)
+          Text("\(store.stats.characters.formatted()) 字符")
+          Text("\(store.text.components(separatedBy: "\n").count) 行")
+          Text("\(store.outline.count) 个标题")
+        }.padding()
+      }
     Text("Markdown · \(store.mode.title)")
+    Button {
+      settings.editorLayout = settings.editorLayout == .full ? .fixed : .full
+    } label: {
+      Label(settings.editorLayout.title, systemImage: "arrow.left.and.right")
+    }.buttonStyle(.plain).help("切换全宽")
+  }
+}
+
+private struct MarkdownSaveIndicator: View {
+  @ObservedObject var store: EditorStore
+  var body: some View {
+    if store.isLoading { Text("正在打开…") }
+    else if store.hasUnsavedChanges {
+      Label("未保存", systemImage: "circle.fill").foregroundStyle(.orange)
+    } else if store.currentFileURL != nil {
+      Label("已保存", systemImage: "checkmark")
+    } else { Text("草稿") }
   }
 }
 
 #Preview {
   StatusBarView()
     .environmentObject(TabStore())
+    .environmentObject(SettingsStore())
     .environmentObject(PDFReaderStore())
     .environmentObject(ImagePreviewStore())
 }

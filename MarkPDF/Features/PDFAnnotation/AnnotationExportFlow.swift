@@ -7,7 +7,7 @@ import os
 /// 成功（含"无新增"情形）返回目标笔记 URL 供宿主打开；用户取消或失败返回 nil。
 @MainActor
 enum AnnotationExportFlow {
-  static func run(store: PDFAnnotationStore) -> URL? {
+  static func run(store: PDFAnnotationStore, session: WindowSession) -> URL? {
     guard let pdfURL = store.currentFileURL else { return nil }
     let items = store.annotationItems()
     let pdfBaseName = pdfURL.deletingPathExtension().lastPathComponent
@@ -31,9 +31,14 @@ enum AnnotationExportFlow {
     let lines = AnnotationMarkdownExporter.lines(for: items) { page in
       "\(pdfRelative)#page=\(page)"
     }
+    let opened = session.findEditorStore(for: target)
+    guard opened == nil || opened?.currentFileURL != nil else {
+      alert(title: String(localized: "导出失败"), message: String(localized: "请等待笔记加载完成。"))
+      return nil
+    }
     let existing: String?
     do {
-      existing = try Self.readExistingContent(at: target)
+      existing = try opened?.text ?? Self.readExistingContent(at: target)
     } catch {
       // 文件存在但读不出（如 UTF-16 编码）：必须中止——按「不存在」走全新分支
       // 会整体覆盖原文件，造成数据丢失（Bug C2）
@@ -48,6 +53,14 @@ enum AnnotationExportFlow {
       return target
     }
     do {
+      if let opened {
+        opened.replaceFromHost(content)
+        guard opened.flushPendingSave() else {
+          alert(title: String(localized: "导出失败"), message: opened.lastError ?? String(localized: "无法保存笔记"))
+          return nil
+        }
+        return target
+      }
       // 原子写盘：先写临时文件再替换（开发规范 §10）
       try content.write(to: target, atomically: true, encoding: .utf8)
       Logger.pdf.info("已导出 \(addedCount) 条标注到: \(target.lastPathComponent, privacy: .public)")

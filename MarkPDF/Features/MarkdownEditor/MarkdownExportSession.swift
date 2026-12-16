@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import UniformTypeIdentifiers
 import os
 
 /// 导出会话（FR-2.9）：每次导出创建一个离屏 WKWebView 加载内核，
@@ -12,6 +13,7 @@ final class MarkdownExportSession {
   private let bridge = WebBridge()
   private let schemeHandler = LocalFileSchemeHandler()
   private var readyAction: (() -> Void)?
+  private(set) var failureReason: String?
 
   /// 存活池：会话完成后必须 release（bridge handler 闭包自引用，需显式断链）
   private static var active: [ObjectIdentifier: MarkdownExportSession] = [:]
@@ -23,6 +25,26 @@ final class MarkdownExportSession {
     configuration.setURLSchemeHandler(schemeHandler, forURLScheme: LocalFileSchemeHandler.scheme)
     webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 700), configuration: configuration)
     bridge.attach(to: webView)
+    bridge.on(.exportImage) { [weak self] payload, id in
+      guard let id, let source = payload["src"] as? String else { return }
+      Task { @MainActor in
+        guard let self else { return }
+        let roots = self.schemeHandler.allowedRoots()
+        let src = await Task.detached(priority: .utility) {
+          Self.embeddedImage(source, roots: roots)
+        }.value
+        self.bridge.respond(id: id, payload: ["src": src ?? ""])
+      }
+    }
+  }
+
+  nonisolated static func embeddedImage(_ source: String, roots: [URL]) -> String? {
+    guard let url = URL(string: source), url.scheme == LocalFileSchemeHandler.scheme else { return nil }
+    let file = URL(fileURLWithPath: url.path).resolvingSymlinksInPath()
+    guard LocalFileSchemeHandler.isAllowed(file, roots: roots),
+      let type = UTType(filenameExtension: file.pathExtension), type.conforms(to: .image),
+      let mime = type.preferredMIMEType, let data = try? Data(contentsOf: file), !data.isEmpty else { return nil }
+    return "data:\(mime);base64," + data.base64EncodedString()
   }
 
   /// 载入内核并就绪后执行 action
@@ -44,7 +66,7 @@ final class MarkdownExportSession {
     var appPage = URLComponents(url: pageURL, resolvingAgainstBaseURL: false)
     // ?app=1：隐藏内核页面的开发调试工具栏（见 index.html）；lang：内核界面文案语言
     //（导出 fallback 标题等也走内核文案，与主编辑器一致注入）。
-    // 导出不传 mermaid 地址（异步渲染赶不上导出快照，源码降级）
+
     appPage?.query = "app=1&lang=\(SettingsStore.launchWebLocale)"
     webView.loadFileURL(appPage?.url ?? pageURL, allowingReadAccessTo: pageURL.deletingLastPathComponent())
   }
@@ -67,7 +89,7 @@ final class MarkdownExportSession {
     }
     // 就绪看门狗：内核页面缺失/加载失败/JS 异常导致 ready 永不发出时，
     // completion 永不被调且会话永久滞留存活池（连同 webView 一并泄漏）——
-    // 5s 兜底按失败完成并释放（bridge 的 3s 超时只保护 ready 之后的阶段）
+    // 5s 就绪超时与导出请求本身的超时分开计时
     let watchdog = DispatchWorkItem { [weak self] in
       self?.finish(html: nil, title: nil)
     }
@@ -75,20 +97,31 @@ final class MarkdownExportSession {
     DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: watchdog)
     start { [weak self] in
       guard let self else { return }
+      self.readyWatchdog?.cancel()
+      if let mmd = Bundle.main.url(forResource: "mermaid-render", withExtension: "js", subdirectory: "dist") {
+        var components = URLComponents()
+        components.scheme = LocalFileSchemeHandler.scheme
+        components.path = mmd.path
+        if let url = components.url { bridge.notify(.setMermaidURL, payload: ["url": url.absoluteString]) }
+      }
       var payload: [String: Any] = ["text": text]
       if let baseURL {
         payload["baseURL"] = baseURL.absoluteString
       }
+      bridge.notify(.setMode, payload: ["mode": "source"])
       bridge.notify(.setContent, payload: payload)
-      bridge.notify(.setMode, payload: ["mode": "reading"])
-      // 等内核落完内容与装饰（setContent 为同步 dispatch，短暂延迟即可）
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+      DispatchQueue.main.async { [weak self] in
         guard let self else { return }
         bridge.request(.exportHTML) { [weak self] result in
           guard let self else { return }
           if case .success(let payload) = result, let html = payload["html"] as? String, !html.isEmpty {
             self.finish(html: html, title: payload["title"] as? String)
           } else {
+            if case .success(let payload) = result, let reason = payload["error"] as? String {
+              self.failureReason = reason.contains("image")
+                ? String(localized: "无法读取本地图片，请检查图片路径和访问权限。")
+                : reason.contains("Mermaid") ? String(localized: "图表渲染失败，请检查 Mermaid 语法。") : reason
+            }
             self.finish(html: nil, title: nil)
           }
         }

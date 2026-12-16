@@ -355,3 +355,127 @@ describe("AI 应用后改动行高亮（highlightLines）", () => {
     expect(view.state.doc.toString()).toBe("行一\n行二\n行三");
   });
 });
+
+describe("Native document sessions", () => {
+  const receive = type => Bridge.onMessage.mock.calls.find(([name]) => name === "editor." + type)[1];
+  it("keeps table expansion independent of the text measure in both rendered modes", () => {
+    const text = "Intro\n\n|A|B|C|D|E|\n|-|-|-|-|-|\n|1|2|3|4|5|";
+    receive("setContent")({ session:"width", text });
+    const root = document.documentElement;
+    for (const mode of ["wysiwyg", "reading"]) {
+      receive("setMode")({ mode });
+      for (const layout of ["fixed", "full"]) {
+        for (const tableFullWidth of [false, true, false]) {
+          receive("setTypography")({ layout, pageWidth:960, tableFullWidth });
+          expect(root.classList.contains("full-tables")).toBe(tableFullWidth);
+          expect(root.style.getPropertyValue("--editor-content-width")).toBe(layout === "full" ? "100%" : "960px");
+          const table = view.contentDOM.querySelector(".table-scroll");
+          expect(table.tabIndex).toBe(0);
+          expect(table.querySelector("table").style.getPropertyValue("--table-measure")).toMatch(/em$/);
+          expect(view.state.doc.toString()).toBe(text);
+        }
+      }
+    }
+    receive("setMode")({mode:"wysiwyg"});
+  });
+
+  it("handles keyboard language changes without duplicating aliases or editing the body", () => {
+    const text = "Start\n\n~~~ts title\nlet x = 3\n~~~";
+    receive("setContent")({session:"langs", text});
+    const open = () => {
+      view.contentDOM.querySelector(".code-picker").click();
+      return document.querySelector(".language-list");
+    };
+    const list = open();
+    const key = key => list.dispatchEvent(new KeyboardEvent("keydown", {key,bubbles:true}));
+    expect(list.querySelector('[aria-selected="true"]').textContent).toBe("TypeScript");
+    expect(list.querySelectorAll('[aria-selected="true"]')).toHaveLength(1);
+    expect([...list.children].filter(el => el.textContent === "TypeScript")).toHaveLength(1);
+    list.dispatchEvent(new Event("scroll"));
+    expect(list.isConnected).toBe(true);
+    key("p"); key("y"); key("Enter");
+    expect(view.state.doc.toString()).toBe(text.replace("~~~ts ", "~~~python "));
+    expect(list.isConnected).toBe(false);
+    const next = open();
+    next.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape"}));
+    expect(next.isConnected).toBe(false);
+    const final = open();
+    receive("setMode")({ mode:"reading" });
+    expect(final.isConnected).toBe(false);
+    expect(view.contentDOM.querySelector(".code-picker")).toBeNull();
+    receive("setMode")({ mode:"wysiwyg" });
+  });
+
+  it("fades only table edges with offscreen cells", () => {
+    receive("setContent")({session:"edges", text:"Intro\n\n|A|B|\n|-|-|\n|1|2|"});
+    const scroll = view.contentDOM.querySelector(".table-scroll");
+    const frame = scroll.closest(".cm-table-widget");
+    Object.defineProperties(scroll, {clientWidth:{value:500}, scrollWidth:{value:815}});
+    for (const [offset,left,right] of [[0,false,true],[75,true,true],[315,true,false]]) {
+      scroll.scrollLeft = offset;
+      scroll.dispatchEvent(new Event("scroll"));
+      expect(frame.hasAttribute("data-more-left")).toBe(left);
+      expect(frame.hasAttribute("data-more-right")).toBe(right);
+    }
+  });
+
+  it("preserves source, highlighting and per-block overrides when toggling code tools", async () => {
+    const code = "const x: number = 1;\n\n// 示例";
+    const text = "Intro\n\n~~~ts\n" + code + "\n~~~\n\n~~~diff\n-before\n+after\n~~~";
+    receive("setContent")({session:"code", text});
+    const panels = view.contentDOM.querySelectorAll(".code-panel");
+    const first = panels[0];
+    expect(first.querySelector(".language-name").textContent).toBe("TypeScript");
+    expect(first.querySelector(".syntax-comment").textContent).toBe("// 示例");
+    expect(panels[1].querySelector(".added").textContent).toBe("+after");
+    expect(panels[1].querySelector(".removed").textContent).toBe("-before");
+    const numbers = first.querySelector(".toggle-numbers");
+    const wrap = first.querySelector(".toggle-wrap");
+    expect(numbers.getAttribute("aria-pressed")).toBe("false");
+    expect(wrap.getAttribute("aria-pressed")).toBe("true");
+    numbers.click();
+    wrap.click();
+    receive("setTypography")({layout:"fixed", numbers:false, wrap:true});
+    expect(numbers.getAttribute("aria-pressed")).toBe("true");
+    expect(wrap.getAttribute("aria-pressed")).toBe("false");
+    expect(panels[1].querySelector(".toggle-numbers").getAttribute("aria-pressed")).toBe("false");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    try {
+      first.querySelector(".copy-code").click();
+      await Promise.resolve();
+      expect(writeText).toHaveBeenCalledWith(code);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(view.state.doc.toString()).toBe(text);
+  });
+
+  it("sends the last edit immediately, but not a load echo", () => {
+    Bridge.notify.mockClear();
+    receive("setContent")({ session:"draft-a", text:"one\r\ntwo" });
+    Bridge.notify.mockClear();
+    receive("insertAtCursor")({ text:"!" });
+    receive("setContent")({ session:"draft-b", text:"other" });
+    const changes = contentChangedCalls();
+    expect(changes).toHaveLength(1);
+    expect(changes[0][1].session).toBe("draft-a");
+    expect(changes[0][1].text).toContain("!");
+  });
+  it("reconfigures interactive widgets on mode changes without mutating text", () => {
+    const text = "start\n\n- [ ] todo\n\n~~~js\ncode\n~~~";
+    receive("setContent")({ session:"test", text });
+    for (const mode of ["wysiwyg","reading","wysiwyg","source","reading"]) {
+      receive("setMode")({ mode });
+      if (mode === "source") continue;
+      const box = view.contentDOM.querySelector("input");
+      expect(box.disabled).toBe(mode === "reading");
+      expect(!!view.contentDOM.querySelector(".code-picker")).toBe(mode !== "reading");
+      if (mode === "reading") {
+        receive("applyEdits")({text:"no"},"readonly");
+        receive("insertAtCursor")({text:"no"});
+      }
+      expect(view.state.doc.toString()).toBe(text);
+    }
+  });
+});

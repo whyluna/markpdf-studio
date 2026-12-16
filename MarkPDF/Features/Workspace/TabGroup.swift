@@ -86,11 +86,22 @@ final class TabGroup: ObservableObject, Identifiable {
   }
 
   /// 新建草稿标签（欢迎文档）
-  func openDraft() {
+  func openDraft(blank: Bool = true) {
     let tab = EditorTab(url: nil, kind: .markdown)
     prepareStore(for: tab)
+    if blank { editorStores[tab.id]?.initializeBlankDraft() }
     tabs.append(tab)
     activeTabID = tab.id
+  }
+
+  func adopt(_ store: EditorStore, at url: URL) {
+    guard let index = tabs.firstIndex(where: { editorStores[$0.id] === store }) else { return }
+    let previous = tabs[index].id
+    let replacement = EditorTab(url: url, kind: .markdown)
+    editorStores[previous] = nil
+    editorStores[replacement.id] = store
+    tabs[index] = replacement
+    if activeTabID == previous { activeTabID = replacement.id }
   }
 
   /// 打开文件：已开则激活，否则新建标签
@@ -110,8 +121,8 @@ final class TabGroup: ObservableObject, Identifiable {
   }
 
   /// 关闭标签：先把未落盘改动写盘（FR-2.7 兜底）
-  func close(_ tab: EditorTab) {
-    editorStores[tab.id]?.flushPendingSave()
+  func close(_ tab: EditorTab, flush: Bool = true) {
+    if flush { editorStores[tab.id]?.flushPendingSave() }
     editorStores[tab.id] = nil
     tabs.removeAll { $0.id == tab.id }
     if activeTabID == tab.id {

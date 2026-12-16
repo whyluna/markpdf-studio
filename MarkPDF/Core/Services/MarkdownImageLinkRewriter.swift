@@ -35,9 +35,13 @@ enum MarkdownImageLinkRewriter {
     let pattern = #"!\[[^\]]*\]\(\s*(?:<([^>]+)>|((?:[^()\s>]|\([^()\s>]*\))+))"#
     guard let regex = try? NSRegularExpression(pattern: pattern) else { return markdown }
     let nsRange = NSRange(markdown.startIndex..., in: markdown)
+    // Ignore literal examples, including multiline code and inline code spans.
+    let literalPattern = #"(?ms)^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}\1[`~]*[ \t]*$|\z)|^ {4}[^\n]*|(`+).*?\2"#
+    let literals = (try? NSRegularExpression(pattern: literalPattern))?.matches(in: markdown, range: nsRange) ?? []
     var result = markdown
     // 倒序替换，避免偏移失效
     for match in regex.matches(in: markdown, range: nsRange).reversed() {
+      if literals.contains(where: { NSLocationInRange(match.range.location, $0.range) }) { continue }
       // 角标形式在组 1（允许空格），裸形式在组 2
       guard let destRange = Range(match.range(at: 1), in: markdown) ?? Range(match.range(at: 2), in: markdown)
       else { continue }

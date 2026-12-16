@@ -24,7 +24,8 @@ struct TabGroupPane: View {
     if let tab = group.activeTab {
       switch tab.kind {
       case .markdown:
-        MarkdownTabView(store: group.editorStore(for: tab))
+        let store = group.editorStore(for: tab)
+        LoadingMarkdownTab(store: store).id(store.documentKey)
       case .pdf:
         if let url = tab.url {
           PDFReaderView(url: url)
@@ -64,6 +65,14 @@ private struct EmptyTabPlaceholder: View {
   }
 }
 
+private struct LoadingMarkdownTab: View {
+  @ObservedObject var store: EditorStore
+  var body: some View {
+    if store.isLoading { ProgressView() }
+    else { MarkdownTabView(store: store).id(store.documentKey) }
+  }
+}
+
 /// Markdown 标签内容：把标签自己的 EditorStore 接入内核视图
 struct MarkdownTabView: View {
   @ObservedObject var store: EditorStore
@@ -78,6 +87,9 @@ struct MarkdownTabView: View {
     MarkdownEditorView(
       text: $store.text,
       documentID: store.currentFileURL,
+      store: store, layout: settings.editorLayout,
+      tableFullWidth: settings.tableFullWidth,
+      codeWrap: settings.codeWrap, codeNumbers: settings.codeLineNumbers,
       mode: store.mode,
       theme: colorScheme == .dark ? .dark : .light,
       scrollToLine: store.pendingScrollLine,
@@ -119,8 +131,9 @@ struct MarkdownTabView: View {
         store.cursorDidMove(to: line)
       },
       // FR-5.3：文件回链打开（pdf 带页码则跳转并闪烁）
-      onOpenFileLink: { url, page in
+      onOpenFileLink: { url, page, fragment in
         tabStore.open(url: url)
+        if let fragment { tabStore.activeEditorStore?.pendingFragment = fragment }
         if let page {
           // 跳转携带目标文件 URL：分栏双 PDF 时仅目标文档所在视图可消费
           pdfStore.pendingJump = (url: url, page: page)

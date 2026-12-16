@@ -248,11 +248,15 @@ struct PDFReaderView: NSViewRepresentable {
     // FR-7.2：默认视图模式设置
     pdfView.displayMode = settings.pdfViewMode.pdfDisplayMode
     pdfView.displayDirection = .vertical
+    pdfView.backgroundColor = NSColor(white: 0.91, alpha: 1)
+    pdfView.displaysPageBreaks = true
+    pdfView.pageShadowsEnabled = true
+    pdfView.pageBreakMargins = NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
     pdfView.autoScales = true
     // 捏合缩放走 PDFKit 原生通道，边界与按钮缩放同域（50%–400%）
     pdfView.minScaleFactor = PDFReaderStore.minScale
     pdfView.maxScaleFactor = PDFReaderStore.maxScale
-    applyReadingTheme(Self.isNightTheme(colorScheme) ? .night : .day, to: pdfView)
+    applyReadingThemeIfNeeded(to: pdfView, coordinator: context.coordinator)
     // Esc 退出查找（FR-3.4）：焦点在 PDF 上时也能退出，无需先聚焦查找框
     pdfView.onEscape = { [weak coordinator = context.coordinator] in
       coordinator?.handleEscape() ?? false
@@ -349,11 +353,11 @@ struct PDFReaderView: NSViewRepresentable {
       pdfView.displayMode = settings.pdfViewMode.pdfDisplayMode
     }
     // FR-3.6：阅读主题即时生效（深浅外观切换时 updateNSView 会被再次触发）
-    applyReadingTheme(Self.isNightTheme(colorScheme) ? .night : .day, to: pdfView)
+    applyReadingThemeIfNeeded(to: pdfView, coordinator: context.coordinator)
     // 外部驱动的目标缩放（按钮/快捷键）；手动缩放时脱离自适应。
     // 加载窗口期不同步（Bug 修复 2）：document 未挂载时 scaleFactor 仍是初值 1.0，
     // 若此时按 store 残留倍率同步会误关 autoScales，新文档失去自适应宽度
-    if Self.shouldSyncScale(
+    if pdfStore.pdfView === pdfView, Self.shouldSyncScale(
       hasDocument: pdfView.document != nil,
       scaleFactor: pdfView.scaleFactor,
       targetScale: pdfStore.scale
@@ -380,7 +384,11 @@ struct PDFReaderView: NSViewRepresentable {
   /// 现用 CIHueAdjust 等价替代；羊皮纸档经用户决策移除）。
   /// 链尾轻压对比度/亮度：反色后黑字变纯白（#fff），比 App 深色下的系统文字亮、
   /// 纸底纯黑也比界面底色黑——压到 #ececec 级文字 + 近黑纸底，观感与 App 一致
-  private func applyReadingTheme(_ theme: SettingsStore.PDFReadingTheme, to pdfView: PDFView) {
+  private func applyReadingThemeIfNeeded(to pdfView: PDFView, coordinator: Coordinator) {
+    let theme: SettingsStore.PDFReadingTheme = Self.isNightTheme(colorScheme) ? .night : .day
+    // A page-number update must not rebuild the PDF layer's Core Image filters.
+    guard coordinator.appliedTheme != theme else { return }
+    coordinator.appliedTheme = theme
     pdfView.wantsLayer = true
     switch theme {
     case .day:
@@ -435,10 +443,9 @@ struct PDFReaderView: NSViewRepresentable {
     private var spinner: NSProgressIndicator?
     /// 解析失败占位视图（Bug 修复 3：重试入口）
     private var failureHosting: NSHostingView<PDFLoadFailureView>?
-    /// 是否已挂上滚动实时监听（clip view 跨文档复用，避免重复注册）
-    private var isObservingScroll = false
-    /// 滚动实时监听记录的当前页（0 起；-1 = 未知）
-    private var lastLivePageIndex = -1
+    var appliedTheme: SettingsStore.PDFReadingTheme?
+    private weak var observedClip: NSClipView?
+    private var pageUpdateScheduled = false
     /// 捏合落点取证监视器（随 coordinator 释放）
     var magnifyMonitor: Any?
 
@@ -486,7 +493,6 @@ struct PDFReaderView: NSViewRepresentable {
           pdfView.document = document
           (pdfView as? ZoomablePDFView)?.outlineIndex = outlineIndex
           pdfView.autoScales = true
-          self.lastLivePageIndex = -1
           self.startScrollObservationIfNeeded()
           // 分栏双 PDF：仅本 pane 当前持有焦点时才关联标注 Store——否则后加载完成的
           // 视图会覆盖先加载视图的关联，把 A 窗标注写进 B 文档（焦点切换由 claimFocus 补关联）
@@ -562,9 +568,13 @@ struct PDFReaderView: NSViewRepresentable {
     /// 同步页码/总页数到 Store（页码用视口中心页，与滚动实时跟页同一口径）
     func syncPageState() {
       guard let pdfView, let doc = pdfView.document else { return }
-      parent.pdfStore.pageCount = doc.pageCount
+      guard parent.pdfStore.pdfView === pdfView else { return }
+      if parent.pdfStore.pageCount != doc.pageCount { parent.pdfStore.pageCount = doc.pageCount }
       if let page = visibleCenterPage() ?? pdfView.currentPage {
-        parent.pdfStore.currentPage = doc.index(for: page) + 1
+        let index = doc.index(for: page)
+        if (0..<doc.pageCount).contains(index), parent.pdfStore.currentPage != index + 1 {
+          parent.pdfStore.currentPage = index + 1
+        }
       }
     }
 
@@ -578,10 +588,8 @@ struct PDFReaderView: NSViewRepresentable {
     @objc func pageChanged(_ note: Notification) {
       // @Published 写入推迟出显示周期（拖动右栏时窗口在持续 display cycle，
       // 直写触发托管视图中途失效约束 = AppKit trap 闪退）
-      DispatchQueue.main.async { [weak self] in
-        self?.syncPageState()
-        self?.schedulePositionSave()
-      }
+      schedulePageUpdate()
+      schedulePositionSave()
     }
 
     // MARK: - 滚动实时跟页（缩略图/页码同步）
@@ -591,10 +599,12 @@ struct PDFReaderView: NSViewRepresentable {
     /// 修法：监听 PDFView 内部 clip view 的 bounds 实时变化，用视口中心页实算页码
     /// 直写 Store，驱动自绘缩略图列表（PDFThumbnailListView）与工具栏页码实时跟随
     private func startScrollObservationIfNeeded() {
-      guard !isObservingScroll, let pdfView,
-        let clipView = pdfView.documentView?.enclosingScrollView?.contentView
-      else { return }
-      isObservingScroll = true
+      guard let clipView = pdfView?.documentView?.enclosingScrollView?.contentView,
+        clipView !== observedClip else { return }
+      if let previous = observedClip {
+        NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: previous)
+      }
+      observedClip = clipView
       clipView.postsBoundsChangedNotifications = true
       NotificationCenter.default.addObserver(
         self,
@@ -605,16 +615,18 @@ struct PDFReaderView: NSViewRepresentable {
     }
 
     @objc private func liveScrolled(_ note: Notification) {
-      guard let pdfView, let doc = pdfView.document, let page = visibleCenterPage() else { return }
-      let index = doc.index(for: page)
-      guard index != lastLivePageIndex else { return }
-      lastLivePageIndex = index
-      // @Published 写入推迟出显示周期：拖动右栏（检查器）时窗口在持续 display cycle，
-      // 这里直写会让 SwiftUI 托管视图在布局中途失效窗口约束——AppKit 直接 trap（实测闪退）
-      DispatchQueue.main.async { [weak self, weak pdfView] in
-        guard let self, let pdfView, self.parent.pdfStore.pdfView === pdfView else { return }
-        // 分栏双 PDF：只有焦点视图才回写共享 Store，否则两窗滚动互相覆盖页码
-        self.parent.pdfStore.currentPage = index + 1
+      schedulePageUpdate()
+    }
+
+    // Coalesce clip changes and PDFKit notifications. Resolve the *current*
+    // viewport after layout, instead of replaying old page indices in sequence.
+    private func schedulePageUpdate() {
+      guard !pageUpdateScheduled else { return }
+      pageUpdateScheduled = true
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        self.pageUpdateScheduled = false
+        self.syncPageState()
       }
     }
 
@@ -623,10 +635,12 @@ struct PDFReaderView: NSViewRepresentable {
       // 拆卸/清文档（document=nil）时 scaleFactor 回落 1.0：不回写 Store，
       // 否则切标签把好端端的缩放存档冲成 100%
       guard pdfView.document != nil else { return }
-      let scale = pdfView.scaleFactor
-      DispatchQueue.main.async { [weak self] in
-        self?.parent.pdfStore.scale = scale
-        self?.schedulePositionSave()
+      DispatchQueue.main.async { [weak self, weak pdfView] in
+        guard let self, let pdfView, pdfView.document != nil else { return }
+        if self.parent.pdfStore.pdfView === pdfView, self.parent.pdfStore.scale != pdfView.scaleFactor {
+          self.parent.pdfStore.scale = pdfView.scaleFactor
+        }
+        self.schedulePositionSave()
       }
     }
 
@@ -635,7 +649,7 @@ struct PDFReaderView: NSViewRepresentable {
       guard let pdfView else { return }
       let has = pdfView.currentSelection != nil
       DispatchQueue.main.async { [weak self] in
-        guard let self, self.parent.pdfStore.hasSelection != has else { return }
+        guard let self, self.parent.pdfStore.pdfView === pdfView, self.parent.pdfStore.hasSelection != has else { return }
         self.parent.pdfStore.hasSelection = has
       }
     }
@@ -653,7 +667,7 @@ struct PDFReaderView: NSViewRepresentable {
       if let page = doc.page(at: pageIndex) {
         pdfView.go(to: page)
       }
-      parent.pdfStore.scale = scale
+      if parent.pdfStore.pdfView === pdfView { parent.pdfStore.scale = scale }
       syncPageState()
     }
 
@@ -702,8 +716,15 @@ struct PDFReaderView: NSViewRepresentable {
     /// 标注 Store 跟随焦点指向本窗文档：attach 替换目标前会先落盘旧文档的挂起改动；
     /// 划词/工具条/批注等交互总是先产生焦点，写回目的地因此始终是用户正在操作的文档
     func claimFocus() {
+      let changed = parent.pdfStore.pdfView !== pdfView
       parent.pdfStore.pdfView = pdfView
       if let pdfView, let document = pdfView.document {
+        if changed {
+          parent.pdfStore.closeFindBar()
+          parent.pdfStore.scale = pdfView.scaleFactor
+          parent.pdfStore.hasSelection = pdfView.currentSelection != nil
+          syncPageState()
+        }
         // 目的地取文档自带 URL：切标签时 parent.url 先更新、document 要等异步加载完才换，
         // 这个空窗里用 parent.url 会把「旧文档 + 新路径」配成一对（Store 侧也有兜底纠正）
         parent.annotationStore.attach(document: document, url: document.documentURL ?? parent.url)

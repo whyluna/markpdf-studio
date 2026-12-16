@@ -2,33 +2,51 @@
 // 原理：解析 lezer markdown 语法树，对「光标不在场」的语法标记施加隐藏/替换装饰，
 // 对块级结构施加行样式；光标进入对应行/块时撤销装饰，显露源码（Typora 式手感）。
 import { EditorView, Decoration, WidgetType } from "@codemirror/view";
-import { RangeSetBuilder, StateField } from "@codemirror/state";
+import { RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
 import { syntaxTree } from "@codemirror/language";
 import katex from "katex";
 import { docContext } from "./doccontext.js";
 import { t } from "./strings.js";
 import { customAnchorAt, scanExtended, scanMath, scanHighlights } from "./extended.js";
+import { documentFeatures, DisclosureWidget } from "./research.js";
+import { CodeWidget, widgetHeightCache, columnMetrics, button, copyText } from "./blocks.js";
 import { EMOJI_MAP } from "./emoji-map.js";
 
 /* ---------- 小部件 ---------- */
 
-// 任务列表复选框：点击直接改写源码 [ ] ↔ [x]
+class TextWidget extends WidgetType {
+  constructor(value, anchor = "", target = "", cls = "") { super(); Object.assign(this, {value, anchor, target, cls}); }
+  eq(o) { return o.value === this.value && o.anchor === this.anchor && o.target === this.target && o.cls === this.cls; }
+  toDOM() {
+    const node = document.createElement(this.value === "\n" ? "br" : "span");
+    if (this.anchor) node.dataset.anchor = this.anchor;
+    if (this.value !== "\n") node.textContent = this.value;
+    if (this.cls) node.className = this.cls;
+    if (this.target) { node.dataset.linkUrl = "#" + this.target; node.classList.add("cm-link"); }
+    return node;
+  }
+}
+
 class CheckboxWidget extends WidgetType {
-  constructor(checked, pos) {
+  constructor(checked, pos, readOnly) {
     super();
+    this.readOnly = readOnly;
     this.checked = checked;
     this.pos = pos;
   }
   eq(o) {
-    return o.checked === this.checked && o.pos === this.pos;
+    return o.checked === this.checked && o.pos === this.pos && this.readOnly === o.readOnly;
   }
   toDOM(view) {
     const box = document.createElement("input");
     box.type = "checkbox";
     box.className = "cm-task-checkbox";
     box.checked = this.checked;
+    box.disabled = view.state.readOnly;
+    box.toggleAttribute("checked", this.checked);
     box.addEventListener("mousedown", (e) => {
       e.preventDefault();
+      if (view.state.readOnly) return;
       view.dispatch({
         changes: { from: this.pos, to: this.pos + 3, insert: this.checked ? "[ ]" : "[x]" },
       });
@@ -37,144 +55,6 @@ class CheckboxWidget extends WidgetType {
   }
   ignoreEvent() {
     return false;
-  }
-}
-
-// 语言选择白名单（下拉展示规范名；与 main.js codeLanguages 的 name 对齐，空值 = 纯文本）。
-// fence 写了别名（如 ```py）时由 select 逻辑前置为当前项，选中规范名即归一化
-const FENCE_LANGS = [
-  "", "python", "javascript", "typescript", "json", "yaml", "bash",
-  "c", "cpp", "java", "rust", "go", "swift", "sql", "html", "css",
-  "dockerfile", "ruby", "perl", "lua", "r", "powershell", "toml", "ini",
-  "nginx", "diff", "http", "groovy", "clojure", "haskell", "erlang", "elm",
-  "julia", "octave", "fortran", "pascal", "verilog", "vhdl", "tcl",
-  "vb", "protobuf", "sass", "stylus", "coffeescript", "crystal",
-  "d", "xml", "mermaid",
-];
-
-// 复制按钮图标（经典双矩形）与点击后的对勾反馈；用 currentColor 跟随主题色
-const COPY_ICON =
-  '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8.5" rx="1.5"/><path d="M3 10.2V3.2A1.7 1.7 0 0 1 4.7 1.5H11"/></svg>';
-const CHECK_ICON =
-  '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-6.5"/></svg>';
-
-// 代码块起始 fence 行 → 语言栏：左侧语言选择（label + 隐形 select 覆盖），右侧复制按钮。
-// 选择语言改写 fence 的语言标识（高亮随 CodeInfo 即时切换）；复制提取本块正文写剪贴板
-class FenceBadgeWidget extends WidgetType {
-  constructor(lang) {
-    super();
-    this.lang = lang;
-  }
-  eq(o) {
-    return o.lang === this.lang;
-  }
-  toDOM(view) {
-    const el = document.createElement("span");
-    el.className = "cm-fence-badge";
-
-    // 左：语言选择（label 展示 + 覆盖其上的隐形原生 select）
-    const langWrap = document.createElement("span");
-    langWrap.className = "cm-fence-lang-wrap";
-    const label = document.createElement("span");
-    label.className = "cm-fence-label";
-    label.textContent = `${this.lang || "plain text"} ▾`;
-    const select = document.createElement("select");
-    select.className = "cm-fence-lang";
-    // 文档里的非白名单语言（如 vue）也保留为可选项，避免 select 值失配
-    const langs = FENCE_LANGS.includes(this.lang) ? FENCE_LANGS : [this.lang, ...FENCE_LANGS];
-    for (const lang of langs) {
-      const option = document.createElement("option");
-      option.value = lang;
-      option.textContent = lang || "plain text";
-      select.append(option);
-    }
-    select.value = this.lang;
-    select.addEventListener("change", () => {
-      // 位置动态解析（文档可能已变，不能用构造时的偏移）
-      const pos = view.posAtDOM(el);
-      const line = view.state.doc.lineAt(pos);
-      const m = /^(\s*(?:`{3,}|~{3,})\s*)/.exec(line.text);
-      if (!m) return;
-      view.dispatch({
-        changes: { from: line.from + m[1].length, to: line.to, insert: select.value },
-      });
-    });
-    langWrap.append(label, select);
-
-    // 右：复制按钮（图标；提取本 fence 块正文）
-    const copy = document.createElement("button");
-    copy.className = "cm-fence-copy";
-    copy.title = t("copyCode");
-    copy.innerHTML = COPY_ICON;
-    copy.addEventListener("click", (e) => {
-      e.preventDefault();
-      const code = fenceCodeText(view, el);
-      if (code == null) return;
-      copyToClipboard(code);
-      copy.innerHTML = CHECK_ICON;
-      copy.classList.add("copied");
-      setTimeout(() => {
-        copy.innerHTML = COPY_ICON;
-        copy.classList.remove("copied");
-      }, 1200);
-    });
-
-    el.append(langWrap, copy);
-    return el;
-  }
-}
-
-// 从 badge 所在 fence 首行定位整个代码块，返回正文（不含首尾 fence 行）
-function fenceCodeText(view, badgeEl) {
-  const doc = view.state.doc;
-  const firstLine = doc.lineAt(view.posAtDOM(badgeEl));
-  const fenceRe = /^(\s*)(`{3,}|~{3,})/;
-  const open = fenceRe.exec(firstLine.text);
-  if (!open) return null;
-  // 关闭 fence 后只允许空白（CommonMark）：代码块内的 ``` 注释行不得提前截断
-  const closeRe = /^\s*(`{3,}|~{3,})\s*$/;
-  const lines = [];
-  for (let n = firstLine.number + 1; n <= doc.lines; n++) {
-    const ln = doc.line(n);
-    const close = closeRe.exec(ln.text);
-    // 结束 fence：同种围栏字符且长度不短于起始
-    if (close && close[1][0] === open[2][0] && close[1].length >= open[2].length) break;
-    lines.push(ln.text);
-  }
-  return lines.join("\n");
-}
-
-// 写剪贴板：优先 Clipboard API（WKWebView file:// 为安全上下文），失败降级 execCommand
-function copyToClipboard(text) {
-  if (navigator.clipboard?.writeText) {
-    navigator.clipboard.writeText(text).catch(() => execCommandCopy(text));
-  } else {
-    execCommandCopy(text);
-  }
-}
-function execCommandCopy(text) {
-  const ta = document.createElement("textarea");
-  ta.value = text;
-  ta.style.cssText = "position:fixed;top:0;left:0;opacity:0";
-  document.body.append(ta);
-  ta.select();
-  try {
-    document.execCommand("copy");
-  } catch {
-    /* 剪贴板不可用时静默 */
-  }
-  ta.remove();
-}
-
-// 代码块结束 fence 行 → 收起为细线
-class FenceEndWidget extends WidgetType {
-  eq() {
-    return true;
-  }
-  toDOM() {
-    const el = document.createElement("span");
-    el.className = "cm-fence-end";
-    return el;
   }
 }
 
@@ -263,7 +143,6 @@ class EmojiWidget extends WidgetType {
 // ②测量高度按内容 key 缓存（widget 随视口回收/重建后估计仍准确——
 // 滚动来回经过同一公式不再「单行→真实」反复跳）；
 // ③KaTeX 渲染结果缓存（重建帧不再成串同步 renderToString 掉帧）
-const widgetHeightCache = new Map(); // 内容 key → px（FIFO 上限 300）
 const katexHtmlCache = new Map(); // displayMode+latex → HTML（FIFO 上限 500）
 
 function cachePut(map, key, value, cap) {
@@ -289,7 +168,7 @@ class MathWidget extends WidgetType {
     this.source = source; // 原始源码，用于 eq 去重与异常降级
   }
   eq(o) {
-    return o.source === this.source && o.displayMode === this.displayMode;
+    return o.source === this.source && o.displayMode === this.displayMode && o.latex === this.latex;
   }
   // CM6 高度图的唯一估计入口（block widget；行内返回 -1 随文本行高）
   get estimatedHeight() {
@@ -303,6 +182,7 @@ class MathWidget extends WidgetType {
   toDOM(view) {
     const el = document.createElement(this.displayMode ? "div" : "span");
     el.className = this.displayMode ? "cm-math-display" : "cm-math-inline";
+    if (this.anchor) el.dataset.anchor = this.anchor;
     const cacheKey = (this.displayMode ? "D:" : "I:") + this.latex;
     let html = katexHtmlCache.get(cacheKey);
     if (html === undefined) {
@@ -364,6 +244,7 @@ class FootnoteRefWidget extends WidgetType {
   toDOM(view) {
     const el = document.createElement("sup");
     el.className = "cm-footnote-ref";
+    el.dataset.note = this.label;
     el.textContent = `[${this.n}]`;
     el.addEventListener("mousedown", (e) => {
       e.preventDefault();
@@ -425,6 +306,7 @@ class ImageWidget extends WidgetType {
     } else {
       el = document.createElement("img");
       el.className = "cm-rendered-image";
+      el.originalSource = this.src;
       el.src = this.src;
       el.alt = this.alt;
       if (this.width != null) el.style.width = `${this.width}px`;
@@ -547,6 +429,7 @@ class TocWidget extends WidgetType {
     for (const h of this.headings) {
       const item = document.createElement("div");
       item.className = "cm-toc-item";
+      item.dataset.line = h.line;
       item.style.paddingLeft = `${Math.max(0, h.level - 1) * 15}px`;
       item.textContent = h.text;
       item.addEventListener("mousedown", (e) => {
@@ -580,35 +463,85 @@ function collectHeadingsForToc(state) {
   return items;
 }
 
-// 渲染态表格（FR-2.3）：光标在表格外时整体替换为 HTML 表格；点击进入源码编辑
+// macOS hides overlay scrollbars at rest. Mark only the edges that hide cells.
+// Recheck both the available width and the content width when fonts/layout change.
+function trackTableEdges(wrap, scroller, table) {
+  const update = () => {
+    const left = scroller.scrollLeft;
+    const remaining = scroller.scrollWidth - scroller.clientWidth - left;
+    wrap.toggleAttribute("data-more-left", left > 1);
+    wrap.toggleAttribute("data-more-right", remaining > 1);
+  };
+  scroller.addEventListener("scroll", update, { passive:true });
+  const observer = new ResizeObserver(update);
+  observer.observe(scroller);
+  observer.observe(table);
+  return () => {
+    observer.disconnect();
+    scroller.removeEventListener("scroll", update);
+  };
+}
+
+// 表格可直接选字，双击定位到对应源码单元格。
 class TableWidget extends WidgetType {
   constructor(model, source) {
     super();
     this.model = model; // { header: [segs], rows: [[segs]], rowOffsets: [int], showHeader: bool }
-    this.source = source; // 表格源码文本，用于 eq 去重
+    this.source = source;
+    this.sizeKey = "t:" + source;
+    this.measured = widgetHeightCache.get(this.sizeKey);
   }
   eq(o) {
-    return o.source === this.source;
+    return this.measured === o.measured && this.sameContent(o);
+  }
+  sameContent(o) {
+    return o.source === this.source && o.model.signature === this.model.signature;
+  }
+  updateDOM(dom, view, previous) {
+    return this.sameContent(previous);
   }
   get estimatedHeight() {
-    const cached = widgetHeightCache.get("t:" + this.source);
+    const cached = this.measured ?? widgetHeightCache.get(this.sizeKey);
     if (cached) return cached;
     // 行高 = 单元格 padding 16 + 文本行 ~22；全空表头不生成 thead；上下 padding 16
     return (this.model.rows.length + (this.model.showHeader !== false ? 1 : 0)) * 38 + 16;
   }
-  toDOM(view) {
+  toDOM(view, measuring = false) {
     const wrap = document.createElement("div");
     wrap.className = "cm-table-widget";
-    rememberHeight("t:" + this.source, wrap);
+    const scroller = document.createElement("div");
+    scroller.className = "table-scroll";
+    if (!measuring) rememberHeight(this.sizeKey, wrap);
     const table = document.createElement("table");
 
-    const appendSegs = (cellEl, segs) => {
+    const metrics = columnMetrics([this.model.header, ...this.model.rows]);
+    const total = metrics.reduce((n, col) => n + col.weight, 0);
+    const cols = document.createElement("colgroup");
+    for (const item of metrics) {
+      const col = document.createElement("col");
+      col.style.width = (100 * item.weight / total).toFixed(2) + "%";
+      cols.append(col);
+    }
+    table.append(cols);
+    // Keep dense columns readable without moving the table outside the text measure.
+    const readable = metrics.reduce((sum, col) => sum + Math.max(col.min, Math.min(col.weight * .64, 16)), 0);
+    table.style.setProperty("--table-measure", readable.toFixed(2) + "em");
+    scroller.tabIndex = 0;
+    scroller.setAttribute("aria-label", t("table"));
+    const appendSegs = (cellEl, segs, row, col) => {
+      cellEl.dataset.offset = this.model.positions?.[row]?.[col] ?? this.model.rowOffsets[row];
+      cellEl.style.setProperty("--min-cell", metrics[col].min.toFixed(2) + "em");
+      if (this.model.align?.[col]) cellEl.style.textAlign = this.model.align[col];
       for (const seg of segs) {
         if (seg.lineBreak) {
           cellEl.appendChild(document.createElement("br"));
           continue;
         }
         // 单元格内行内公式（P1-3）：KaTeX 渲染（共享全局缓存）
+        if (seg.note) {
+          cellEl.append(new FootnoteRefWidget(seg.note.n, seg.note.label, seg.note.line).toDOM(view));
+          continue;
+        }
         if (seg.math) {
           const el = document.createElement("span");
           el.className = "cm-math-inline";
@@ -627,7 +560,7 @@ class TableWidget extends WidgetType {
           continue;
         }
         const el = document.createElement("span");
-        el.textContent = seg.text;
+        el.textContent = seg.text.replace(/\\\|/g, "|");
         if (seg.marks.includes("b")) el.style.fontWeight = "650";
         if (seg.marks.includes("i")) el.style.fontStyle = "italic";
         if (seg.marks.includes("s")) el.style.textDecoration = "line-through";
@@ -648,9 +581,9 @@ class TableWidget extends WidgetType {
       const thead = document.createElement("thead");
       const htr = document.createElement("tr");
       htr.dataset.row = 0;
-      for (const segs of this.model.header) {
+      for (const [index, segs] of this.model.header.entries()) {
         const th = document.createElement("th");
-        appendSegs(th, segs);
+        appendSegs(th, segs, 0, index);
         htr.appendChild(th);
       }
       thead.appendChild(htr);
@@ -661,33 +594,40 @@ class TableWidget extends WidgetType {
     this.model.rows.forEach((row, i) => {
       const tr = document.createElement("tr");
       tr.dataset.row = i + 1;
-      for (const segs of row) {
+      for (const [index, segs] of row.entries()) {
         const td = document.createElement("td");
-        appendSegs(td, segs);
+        appendSegs(td, segs, i + 1, index);
         tr.appendChild(td);
       }
       tbody.appendChild(tr);
     });
     table.appendChild(tbody);
-    wrap.appendChild(table);
-
-    // 点击某行 → 光标落入对应源码行，表格显露源码进入编辑
-    // （行偏移 + posAtDOM 实时解析表格起点，上文编辑导致的位置偏移不会造成跳错行）
-    wrap.addEventListener("mousedown", (e) => {
+    scroller.append(table);
+    if (measuring) { wrap.append(scroller); return wrap; }
+    const tools = document.createElement("div");
+    tools.className = "table-tools block-tools";
+    tools.append(
+      button(t("copyMarkdown"), "MD", b => copyText(b, this.source)),
+      button(t("copyTSV"), "TSV", b => copyText(b, [...table.rows].map(row =>
+        [...row.cells].map(cell => cell.innerText.replace(/[\t\n]+/g, " ")).join("\t")).join("\n")))
+    );
+    wrap.append(scroller, tools);
+    if (view.dom?.closest("#editor") && typeof ResizeObserver !== "undefined") {
+      wrap.stopTableTracking = trackTableEdges(wrap, scroller, table);
+    }
+    wrap.addEventListener("dblclick", e => {
+      if (view.state.readOnly) return;
+      const cell = e.target.closest("th,td");
+      if (!cell || e.metaKey) return;
       e.preventDefault();
-      const tr = e.target.closest("tr");
-      // 点在表格 padding 等非行区域（无 tr）：落首行（表头），而非回退最后一行——
-      // 从上方点击表格时光标跳表尾违和，表头是更自然的入口
-      const idx = tr ? Number(tr.dataset.row) : 0;
-      const base = view.posAtDOM(wrap);
-      const pos = base + this.model.rowOffsets[Math.min(idx, this.model.rowOffsets.length - 1)];
-      view.dispatch({ selection: { anchor: pos } });
+      const pos = view.posAtDOM(wrap) + Number(cell.dataset.offset);
+      view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: "nearest" }) });
       view.focus();
     });
     return wrap;
   }
-  ignoreEvent() {
-    return false;
+  destroy(dom) {
+    dom.stopTableTracking?.();
   }
 }
 
@@ -777,7 +717,7 @@ class MermaidWidget extends WidgetType {
     el.className = "cm-mermaid";
     el.textContent = "⏳ 图表渲染中…";
     rememberHeight("g:" + this.source, el);
-    ensureMermaid()
+    el.renderComplete = ensureMermaid()
       .then(async () => {
         const mermaid = window.__markpdfMermaid;
         if (!el.isConnected) return;
@@ -800,6 +740,7 @@ class MermaidWidget extends WidgetType {
       })
       .catch(() => {
         if (!el.isConnected) return;
+        el.classList.add("cm-mermaid-error");
         el.classList.add("cm-mermaid-error");
         el.textContent = this.source;
       });
@@ -859,7 +800,32 @@ function linkDestination(node, doc) {
 // 单元格内联内容 → 带样式片段（marks: b/i/s/c/a；hl=高亮底；math=行内公式）。
 // 公式/高亮由单元格级正则扫描补充（lezer 不解析单元格内 $..$ / ==..==，
 // 全文档扫描又把表格整体排除——此前单元格内公式只能显示源码，P1-3 补齐）
-function cellSegments(state, cell) {
+function refKey(raw) {
+  return raw.replace(/^!?\[|\]$/g, "").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function urlOf(node, doc, refs) {
+  const explicit = node.getChild("URL");
+  if (explicit) return doc.sliceString(explicit.from, explicit.to).replace(/^<|>$/g, "");
+  const label = node.getChild("LinkLabel");
+  const key = label && refKey(doc.sliceString(label.from, label.to));
+  return refs.get(key || refKey(doc.sliceString(node.from, label?.from ?? node.to)));
+}
+
+function autoURL(text) {
+  if (/^www\./i.test(text)) return "https://" + text;
+  if (!text.includes(":") && text.includes("@")) return "mailto:" + text;
+  return text;
+}
+
+function decodeEntity(text) {
+  if (!/^&(?:[a-z][\w]+|#\d+|#x[\da-f]+);$/i.test(text) || typeof document === "undefined") return text;
+  const node = document.createElement("textarea");
+  node.innerHTML = text;
+  return node.value;
+}
+
+function cellSegments(state, cell, ext) {
   const segs = [];
   const excludeRanges = [];
   const emit = (f, t, marks, linkURL = null) => {
@@ -868,9 +834,20 @@ function cellSegments(state, cell) {
     if (linkURL) seg.url = linkURL;
     segs.push(seg);
   };
-  const SKIP = new Set(["EmphasisMark", "CodeMark", "StrikethroughMark", "LinkMark", "URL"]);
+  const SKIP = new Set(["EmphasisMark", "CodeMark", "StrikethroughMark", "LinkMark", "LinkLabel"]);
   const walk = (node, marks, linkURL = null) => {
     if (SKIP.has(node.name)) return;
+    if (node.name === "URL") {
+      const url = state.doc.sliceString(node.from, node.to);
+      emit(node.from, node.to, marks + "a", autoURL(url));
+      return;
+    }
+    if (node.name === "Entity" || node.name === "Escape") {
+      const raw = state.doc.sliceString(node.from, node.to);
+      segs.push({from: node.from, to: node.to, marks, text: node.name === "Entity" ? decodeEntity(raw) : raw.slice(1)});
+      return;
+    }
+    if (node.name === "InlineCode") excludeRanges.push({from: node.from-cell.from, to: node.to-cell.from});
     if (node.name === "HTMLTag" && /^<br[ \t]*\/?>$/i.test(state.doc.sliceString(node.from, node.to))) {
       segs.push({ from: node.from, to: node.to, lineBreak: true });
       return;
@@ -882,6 +859,13 @@ function cellSegments(state, cell) {
     else if (node.name === "Strikethrough") m += "s";
     else if (node.name === "InlineCode") m += "c";
     else if (node.name === "Link") {
+      const note = ext.notes.get(node.from);
+      if (note) {
+        segs.push({from: node.from, to: node.to, note, marks});
+        return;
+      }
+      linkURL = urlOf(node, state.doc, ext.refs);
+      if (!linkURL) { emit(node.from, node.to, marks); return; }
       m += "a";
       const destination = linkDestination(node, state.doc);
       if (destination) {
@@ -936,7 +920,7 @@ function splitCellRanges(segs, text, base, excludeRanges) {
       const f = Math.max(s.from, from);
       const t = Math.min(s.to, to);
       if (f >= t) continue;
-      if (s.lineBreak) {
+      if (s.lineBreak || s.note) {
         result.push(s);
         continue;
       }
@@ -975,7 +959,7 @@ function resolveImageURL(src) {
 
 // 从 TableHeader / TableRow 恢复完整列位。Lezer 会省略空单元格的 TableCell 节点，
 // 不能直接 compactMap 节点，否则全空表头会被误判失败、部分空表头/空正文格会左移错列。
-function tableRowCells(state, rowNode) {
+function tableRowCells(state, rowNode, ext, positions, base) {
   const delimiters = [];
   const parsedCells = [];
   for (let child = rowNode.firstChild; child; child = child.nextSibling) {
@@ -983,7 +967,8 @@ function tableRowCells(state, rowNode) {
     else if (child.name === "TableCell") parsedCells.push(child);
   }
   if (delimiters.length === 0) {
-    return parsedCells.map((cell) => cellSegments(state, cell));
+    positions.push(...parsedCells.map(c => c.from - base));
+    return parsedCells.map((cell) => cellSegments(state, cell, ext));
   }
 
   // 行首/行尾 pipe 只是边框，不增加列；中间 pipe 才是列分隔符。
@@ -1004,12 +989,17 @@ function tableRowCells(state, rowNode) {
   return starts.map((from, index) => {
     const to = ends[index];
     const cell = parsedCells.find((candidate) => candidate.from >= from && candidate.to <= to);
-    return cell ? cellSegments(state, cell) : [];
+    positions.push((cell?.from ?? from) - base);
+    return cell ? cellSegments(state, cell, ext) : [];
   });
 }
 
 // 遍历 Table 节点，提取表头/数据行单元格与各行相对表格起点的偏移；解析失败返回 null（降级源码样式）
-function buildTableModel(state, tableNode) {
+function buildTableModel(state, tableNode, ext) {
+  const positions = [];
+  const delimiter = tableNode.getChild("TableDelimiter");
+  const align = delimiter ? state.doc.sliceString(delimiter.from, delimiter.to).trim().replace(/^\||\|$/g, "")
+    .split("|").map(s => s.trim()).map(s => s.endsWith(":") ? (s.startsWith(":") ? "center" : "right") : "left") : [];
   let header = null;
   const rows = [];
   const rowOffsets = [];
@@ -1018,7 +1008,9 @@ function buildTableModel(state, tableNode) {
     if (child.name !== "TableHeader" && child.name !== "TableRow") continue;
     const lineFrom = state.doc.lineAt(child.from).from;
     if (widgetFrom < 0) widgetFrom = lineFrom;
-    const cells = tableRowCells(state, child);
+    const offsets = [];
+    const cells = tableRowCells(state, child, ext, offsets, widgetFrom);
+    positions.push(offsets);
     rowOffsets.push(lineFrom - widgetFrom);
     if (child.name === "TableHeader") header = cells;
     else rows.push(cells);
@@ -1029,7 +1021,7 @@ function buildTableModel(state, tableNode) {
     Array.from({ length: header.length }, (_, index) => row[index] ?? [])
   );
   const showHeader = header.some((cell) => cell.length > 0);
-  return { header, rows: normalizedRows, rowOffsets, showHeader };
+  return { header, rows: normalizedRows, rowOffsets, showHeader, positions, align, signature: ext.signature };
 }
 
 /* ---------- 装饰构建 ---------- */
@@ -1044,12 +1036,26 @@ function computeScan(state) {
   // 带 URL 子节点的 Link（如 `[^a](x)`：lezer 整体解析为 Link）：仅脚注扫描排除——
   // 该写法按链接渲染，前缀 `[^a]` 不得再生成脚注 widget（与 Link 隐藏装饰 replace 相交，
   // CM 明令禁止、行为未定义）；纯脚注引用 `[^a]`（无 URL 子节点）不在此列，照常渲染上标
+  const refs = new Map();
   const footnoteExcludes = [];
+  const tables = [];
+  const code = [];
   syntaxTree(state).iterate({
     enter(node) {
+      if (node.name === "LinkReference") {
+        const label = node.node.getChild("LinkLabel");
+        const url = node.node.getChild("URL");
+        if (label && url) {
+          const key = refKey(state.doc.sliceString(label.from, label.to));
+          if (!key.startsWith("^") && !refs.has(key)) refs.set(key, state.doc.sliceString(url.from, url.to).replace(/^<|>$/g, ""));
+        }
+      }
+      if (node.name === "Table") tables.push({from:node.from,to:node.to});
+      if (["CodeBlock", "FencedCode", "InlineCode"].includes(node.name)) code.push({from:node.from,to:node.to});
       if (
         node.name === "InlineCode" ||
         node.name === "FencedCode" ||
+        node.name === "CodeBlock" ||
         node.name === "IndentedCode" ||
         node.name === "Image" ||
         node.name === "Table"
@@ -1073,7 +1079,33 @@ function computeScan(state) {
       }
     },
   });
-  const ext = scanExtended(state.doc.toString(), excludeRanges, footnoteExcludes);
+  const text = state.doc.toString();
+  const features = documentFeatures(text, excludeRanges);
+  excludeRanges.push(...features.disclosures, ...features.keys);
+  const ext = scanExtended(text, excludeRanges, footnoteExcludes);
+  ext.features = documentFeatures(text, excludeRanges.filter(x => !features.disclosures.includes(x) && !features.keys.includes(x)), ext.maths);
+  ext.refs = refs;
+  ext.exclusions = excludeRanges;
+  ext.code = code;
+  ext.notes = new Map();
+  const refsInTables = [];
+  for (const table of tables) {
+    for (const m of text.slice(table.from, table.to).matchAll(/(?<![\\!])\[\^([^\]\s]+)\](?!\()/g)) {
+      const from = table.from + m.index;
+      if (!code.some(r => r.from <= from && from < r.to)) refsInTables.push({ label: m[1], from, table: true });
+    }
+  }
+  const numbers = new Map();
+  ext.allRefs = [...ext.footnoteRefs, ...refsInTables].sort((a,b) => a.from-b.from);
+  for (const r of ext.allRefs) {
+    if (!numbers.has(r.label)) numbers.set(r.label, numbers.size + 1);
+    r.n = numbers.get(r.label);
+    if (r.table) {
+      const def = ext.footnoteDefs.find(d => d.label === r.label);
+      ext.notes.set(r.from, { ...r, line: def ? state.doc.lineAt(def.from).number : null });
+    }
+  }
+  ext.signature = JSON.stringify([[...refs], [...ext.notes]]);
   return { doc: state.doc, tree: syntaxTree(state), ext };
 }
 
@@ -1104,11 +1136,26 @@ function buildDecorations(state, alwaysRender, ext) {
   // 扩展语法当前生效的 replace 范围：树装饰落在其中必须抑制（避免 replace 重叠，
   // 如公式块内的强调标记、被识别为 Link 的脚注引用 [^a]）
   const extReplaces = [];
+  const {disclosures, keys, citations} = ext.features;
+  for (const block of disclosures) {
+    extReplaces.push(block);
+    if (!isRangeActive(block.from, block.to)) decos.push({
+      from:block.from, to:block.to, deco:Decoration.replace({widget:new DisclosureWidget(block), block:true}),
+    });
+  }
+  for (const item of [...keys, ...citations]) {
+    extReplaces.push(item);
+    if (!isLineActive(item.from)) {
+      addWidgetReplace(item.from, item.to, new TextWidget(item.caption, item.anchor, item.target,
+        item.key || item.target ? "cm-reference" : "cm-key"));
+    }
+  }
 
   for (const m of ext.maths) {
     if (isRangeActive(m.from, m.to)) continue; // 光标在场 → 显露源码
     const source = state.doc.sliceString(m.from, m.to);
     const widget = new MathWidget(m.latex, m.displayMode, source);
+    widget.anchor = m.anchor;
     if (m.displayMode) {
       // 块级公式：所在行首尾仅剩空白时按行边界整块替换；嵌在行内则退为行内 widget
       const startLine = state.doc.lineAt(m.from);
@@ -1149,14 +1196,16 @@ function buildDecorations(state, alwaysRender, ext) {
   }
 
   for (const d of ext.footnoteDefs) {
-    addLine(state.doc.lineAt(d.markerFrom).from, "cm-footnote-def");
+    decos.push({from: d.from, to: d.from, deco: Decoration.line({
+      class: "cm-footnote-def", attributes: {"data-definition": d.label, "data-number": "[" + (ext.allRefs.find(r => r.label === d.label)?.n ?? d.label) + "] "},
+    })});
     if (!isLineActive(d.markerFrom)) {
       addHide(d.markerFrom, d.markerTo);
       // 定义行可能被语法树解析为 Paragraph+Link（前缀 [^label] 的 [ ] 会被 Link 分支隐藏），
       // 标记隐藏范围同样需抑制树装饰
       extReplaces.push({ from: d.markerFrom, to: d.markerTo });
       // 行尾回跳标记 ↩：跳回第一处引用（多对一取首个）
-      const firstRef = ext.footnoteRefs.find((r) => r.label === d.label);
+      const firstRef = ext.allRefs.find((r) => r.label === d.label);
       if (firstRef) {
         addWidget(state.doc.lineAt(d.markerFrom).to, new FootnoteBackRefWidget(state.doc.lineAt(firstRef.from).number));
       }
@@ -1175,7 +1224,8 @@ function buildDecorations(state, alwaysRender, ext) {
     const tocRe = /^\s*\[?\[TOC\]\]?\s*$/i;
     for (let n = 1; n <= state.doc.lines; n++) {
       const line = state.doc.line(n);
-      if (!tocRe.test(line.text) || isLineActive(line.from)) continue;
+      if (!tocRe.test(line.text) || isLineActive(line.from) ||
+          ext.exclusions.some(r => r.from <= line.from && line.from < r.to)) continue;
       decos.push({
         from: line.from,
         to: line.to,
@@ -1190,7 +1240,7 @@ function buildDecorations(state, alwaysRender, ext) {
       const { name, from, to } = node;
 
       // 代码块范围收集（段落空行压缩需跳过：代码区内的空行是内容，行高不可变）
-      if (name === "FencedCode" || name === "IndentedCode") {
+      if (name === "FencedCode" || name === "CodeBlock" || name === "IndentedCode") {
         codeRanges.push({ from, to });
       }
 
@@ -1201,7 +1251,10 @@ function buildDecorations(state, alwaysRender, ext) {
 
       // 标题行样式
       if (headingClass[name]) {
-        addLine(state.doc.lineAt(from).from, headingClass[name]);
+        const line = state.doc.lineAt(from);
+        decos.push({from: line.from, to: line.from, deco: Decoration.line({
+          class: headingClass[name], attributes: {"data-heading-line": String(line.number)},
+        })});
         return;
       }
 
@@ -1282,31 +1335,58 @@ function buildDecorations(state, alwaysRender, ext) {
           addMark(from, to, "cm-inline-code");
           return;
 
-        case "Link": {
-          // 隐藏方括号和链接元数据，仅保留带样式的链接文字。
-          addMark(from, to, "cm-link");
-          const destination = linkDestination(node.node, state.doc);
-          if (destination && !isRangeActive(state.doc.lineAt(destination.from).from, state.doc.lineAt(destination.to).to)) {
-            addHide(destination.from, destination.to);
+        case "LinkReference": {
+          if (["[^", "[@"].includes(state.doc.sliceString(from, from + 2))) return false;
+          if (!isRangeActive(from, to)) {
+            addHide(from, to);
+            addLine(state.doc.lineAt(from).from, "cm-hidden-def");
           }
-          for (let c = node.node.firstChild; c && c.from < (destination?.from ?? to); c = c.nextSibling) {
-            if ((c.name === "LinkMark" || c.name === "URL") && !isLineActive(c.from)) {
-              addHide(c.from, c.to);
+          return false;
+        }
+        case "Link":
+        case "URL":
+        case "Autolink": {
+          const raw = state.doc.sliceString(from, to);
+          const url = name === "Link" ? urlOf(node.node, state.doc, ext.refs)
+            : autoURL(name === "URL" ? raw : raw.slice(1, -1));
+          if (!url) return false;
+          decos.push({ from, to, deco: Decoration.mark({ class: "cm-link", attributes: { "data-link-url": url } }) });
+          if (!isRangeActive(state.doc.lineAt(from).from, state.doc.lineAt(to).to)) {
+            const dest = linkDestination(node.node, state.doc) ?? node.node.getChild("LinkLabel");
+            if (dest) addHide(dest.from, dest.to);
+            for (let c = node.node.firstChild; c && c.from < (dest?.from ?? to); c = c.nextSibling) {
+              if (c.name === "LinkMark") addHide(c.from, c.to);
+              if (c.name === "StrongEmphasis" || c.name === "Emphasis" || c.name === "InlineCode") {
+                addMark(c.from, c.to, c.name === "InlineCode" ? "cm-inline-code" : c.name === "Emphasis" ? "cm-em" : "cm-strong");
+                for (let tag = c.firstChild; tag; tag = tag.nextSibling) {
+                  if (tag.name.endsWith("Mark")) addHide(tag.from, tag.to);
+                }
+              }
             }
           }
           return false;
         }
-
+        case "Entity":
+        case "Escape":
+          if (!isLineActive(from)) {
+            const raw = state.doc.sliceString(from, to);
+            addWidgetReplace(from, to, new TextWidget(name === "Escape" ? raw.slice(1) : decodeEntity(raw)));
+          }
+          return false;
         case "HTMLTag": {
           const anchor = customAnchorAt(node.node, state.doc);
-          if (anchor && !isLineActive(from)) addHide(from, anchor.to);
+          if (isLineActive(from)) return false;
+          if (anchor) addWidgetReplace(from, anchor.to, new TextWidget("", anchor.id));
+          else if (/^<br\s*\/?>$/i.test(state.doc.sliceString(from, to))) {
+            addWidgetReplace(from, to, new TextWidget("\n"));
+          }
           return false;
         }
 
         case "Image": {
           // 光标不在行内 → 替换为真实图片（FR-2.3）；在场或无 src → 退化隐藏标记
           if (!isLineActive(from)) {
-            let src = "";
+            let src = urlOf(node.node, state.doc, ext.refs) ?? "";
             for (let c = node.node.firstChild; c; c = c.nextSibling) {
               if (c.name === "URL") src = state.doc.sliceString(c.from, c.to);
             }
@@ -1380,6 +1460,7 @@ function buildDecorations(state, alwaysRender, ext) {
           return false;
         }
 
+        case "CodeBlock":
         case "FencedCode": {
           const firstLine = state.doc.lineAt(from);
           const lastLine = state.doc.lineAt(Math.max(from, to - 1));
@@ -1388,31 +1469,35 @@ function buildDecorations(state, alwaysRender, ext) {
           for (let c = node.node.firstChild; c; c = c.nextSibling) {
             if (c.name === "CodeInfo") lang = state.doc.sliceString(c.from, c.to).trim().toLowerCase();
           }
-          const multi = lastLine.number > firstLine.number;
+          const indented = name === "CodeBlock";
+          if (indented && ext.footnoteDefs.some(def => def.to < from &&
+            /^(?:\s*\n)*(?:[ \t]+[^\n]*\n)*\s*$/.test(state.doc.sliceString(def.to, from)))) {
+            for (let n = firstLine.number; n <= lastLine.number; n++) addLine(state.doc.line(n).from, "cm-footnote-def");
+            return false;
+          }
           const active = isRangeActive(from, to);
-          // mermaid 图表（P1-4）：光标离块即整体替换为渲染图（懒加载库，见 MermaidWidget）
-          if (lang === "mermaid" && multi && !active) {
-            const parts = [];
-            for (let n = firstLine.number + 1; n < lastLine.number; n++) parts.push(state.doc.line(n).text);
-            const source = state.doc.sliceString(firstLine.from, lastLine.to);
+          const lines = [];
+          const closed = !indented && node.node.getChildren("CodeMark").length > 1;
+          for (let n = firstLine.number + (indented ? 0 : 1); n <= lastLine.number - (closed ? 1 : 0); n++) {
+            const text = state.doc.line(n).text;
+            lines.push(indented ? text.replace(/^(?: {4}|\t)/, "") : text);
+          }
+          const source = state.doc.sliceString(firstLine.from, lastLine.to);
+          if (!active && node.node.parent?.name === "Document") {
+            const language = lang.split(/\s+/)[0];
+            const code = lines.join("\n");
+            const widget = language === "mermaid" && closed
+              ? new MermaidWidget(code, source) : new CodeWidget(language, code, source, indented, state.readOnly);
             decos.push({
-              from: firstLine.from,
-              to: lastLine.to,
-              deco: Decoration.replace({ widget: new MermaidWidget(parts.join("\n"), source), block: true }),
+              from: firstLine.from, to: lastLine.to, deco: Decoration.replace({ widget, block: true }),
             });
-            extReplaces.push({ from: firstLine.from, to: lastLine.to });
             return false;
           }
           for (let n = firstLine.number; n <= lastLine.number; n++) {
-            // 首/末行附加类：盒子圆角与上下内边距（编辑态 fence 行可见时也是完整盒子）
             let cls = "cm-codeblock-line";
             if (n === firstLine.number) cls += " cm-codeblock-first";
             if (n === lastLine.number) cls += " cm-codeblock-last";
             addLine(state.doc.line(n).from, cls);
-          }
-          if (!active && multi) {
-            addWidgetReplace(firstLine.from, firstLine.to, new FenceBadgeWidget(lang));
-            addWidgetReplace(lastLine.from, lastLine.to, new FenceEndWidget());
           }
           return false;
         }
@@ -1421,8 +1506,7 @@ function buildDecorations(state, alwaysRender, ext) {
           const first = state.doc.lineAt(from).number;
           const last = state.doc.lineAt(to).number;
           // 光标在表格内，或嵌套于引用/列表等块内 → 等宽源码（编辑态/降级）
-          const nested = !!node.node.parent && node.node.parent.name !== "Document";
-          const model = !isRangeActive(from, to) && !nested ? buildTableModel(state, node.node) : null;
+          const model = !isRangeActive(from, to) ? buildTableModel(state, node.node, ext) : null;
           if (model) {
             // 离块即渲染：整体替换为 HTML 表格（块级 Widget，范围按行边界对齐）
             const source = state.doc.sliceString(from, to);
@@ -1440,7 +1524,7 @@ function buildDecorations(state, alwaysRender, ext) {
         case "TaskMarker": {
           // "[ ]" / "[x]" → 复选框（光标在场也保持渲染，对齐 Typora）
           const checked = state.doc.sliceString(from, to).toLowerCase().includes("x");
-          addWidgetReplace(from, to, new CheckboxWidget(checked, from));
+          addWidgetReplace(from, to, new CheckboxWidget(checked, from, state.readOnly));
           return false;
         }
 
@@ -1477,6 +1561,61 @@ function buildDecorations(state, alwaysRender, ext) {
   return builder.finish();
 }
 
+const refreshBlockHeights = StateEffect.define();
+
+// CM normally learns block heights one viewport at a time. Dense tables can be
+// five times taller than the one-line-per-row estimate. Measure a bounded set
+// in one isolated layout pass, never in a scroll handler or the editable DOM.
+export function measureDocumentBlocks(view) {
+  if (view.destroyed || !view.contentDOM.clientWidth || document.documentElement.dataset.mode === "source") return;
+  const samples = new Map();
+  let budget = 2200, changed = false;
+  for (const set of view.state.facet(EditorView.decorations)) {
+    if (typeof set === "function") continue;
+    set.between(0, view.state.doc.length, (_from, _to, deco) => {
+      const block = deco.spec.widget;
+      if (!(block instanceof TableWidget || block instanceof CodeWidget)) return;
+      const { sizeKey, measured, source } = block;
+      const cached = widgetHeightCache.get(sizeKey);
+      if (cached) {
+        if (measured !== cached) changed = true;
+        return;
+      }
+      if (samples.has(sizeKey) || samples.size >= 100 || source.length > 90000) return;
+      const cost = block instanceof TableWidget
+        ? (block.model.rows.length + 1) * block.model.header.length
+        : block.code.split("\n").length;
+      if (cost > budget) return;
+      budget -= cost;
+      samples.set(sizeKey, block.toDOM(view, true));
+    });
+  }
+  if (samples.size) {
+    const host = document.createElement("div");
+    const style = getComputedStyle(view.contentDOM);
+    host.className = "cm-content";
+    host.setAttribute("aria-hidden", "true");
+    host.inert = true;
+    host.style.cssText = "position:fixed;inset:0 auto auto 0;contain:strict;visibility:hidden;pointer-events:none;height:0;min-height:0;padding:0;margin:0;";
+    host.style.width = (view.contentDOM.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)) + "px";
+    host.style.fontFamily = style.fontFamily;
+    host.append(...samples.values());
+    view.dom.append(host);
+    try {
+      for (const [key, element] of samples) {
+        const height = element.getBoundingClientRect().height;
+        if (height > 0) {
+          cachePut(widgetHeightCache, key, height, 300);
+          changed = true;
+        }
+      }
+    } finally {
+      host.remove();
+    }
+  }
+  if (changed) view.dispatch({effects:refreshBlockHeights.of(null)});
+}
+
 /**
  * 所见即所得装饰
  * @param {boolean} alwaysRender true=阅读模式：全部渲染、永不显露源码
@@ -1499,7 +1638,8 @@ export function wysiwyg(alwaysRender) {
       return buildDecorations(state, alwaysRender, scanOf(state));
     },
     update(deco, tr) {
-      if (tr.docChanged || tr.selection || syntaxTree(tr.state) !== syntaxTree(tr.startState)) {
+      if (tr.docChanged || tr.selection || syntaxTree(tr.state) !== syntaxTree(tr.startState) ||
+          tr.effects.some(e => e.is(refreshBlockHeights))) {
         return buildDecorations(tr.state, alwaysRender, scanOf(tr.state));
       }
       return deco;

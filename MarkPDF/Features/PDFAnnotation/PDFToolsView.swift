@@ -18,7 +18,7 @@ struct PDFToolsView: View {
   ]
 
   var body: some View {
-    HStack(spacing: 2) {
+    HStack(spacing: 4) {
       ForEach(Self.tools, id: \.kind) { tool in
         toolButton(tool.kind, icon: tool.icon)
       }
@@ -46,12 +46,12 @@ struct PDFToolsView: View {
       Image(systemName: "translate")
         .font(.system(size: 14))
         .foregroundStyle(isOn ? Color.accentColor : .secondary)
-        .frame(width: 28, height: 28)
+        .frame(width: 30, height: 30)
         .background(
           isOn
             ? Color.accentColor.opacity(0.15)
             : (isTranslateHovered ? Color.primary.opacity(0.08) : Color.clear),
-          in: RoundedRectangle(cornerRadius: 6)
+          in: RoundedRectangle(cornerRadius: 8)
         )
         .contentShape(Rectangle())
     }
@@ -77,12 +77,12 @@ struct PDFToolsView: View {
       Image(systemName: icon)
         .font(.system(size: 14))
         .foregroundStyle(isActive ? Color.accentColor : .secondary)
-        .frame(width: 28, height: 28)
+        .frame(width: 30, height: 30)
         .background(
           isActive
             ? Color.accentColor.opacity(0.15)
             : (hoveredTool == kind ? Color.primary.opacity(0.08) : Color.clear),
-          in: RoundedRectangle(cornerRadius: 6)
+          in: RoundedRectangle(cornerRadius: 8)
         )
         .contentShape(Rectangle())
     }

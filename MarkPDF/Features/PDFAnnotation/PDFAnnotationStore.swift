@@ -1,3 +1,4 @@
+import Combine
 import os
 import PDFKit
 
@@ -35,6 +36,64 @@ final class PDFAnnotationStore: ObservableObject {
   private(set) var annotationItemsRescanCount = 0
   #endif
 
+  // Keep the original PDFKit objects on the main actor. A save may finish after
+  // focus moved to the other pane, or after further edits to the same document.
+  struct Rollback {
+    let pages: Set<PDFPage>
+    let affected: Set<ObjectIdentifier>
+  }
+  let didRollback = PassthroughSubject<Rollback, Never>()
+
+  private struct Original {
+    let page: PDFPage
+    let annotation: PDFAnnotation
+    let existed: Bool
+    let color: NSColor
+    let contents: String?
+    let bounds: CGRect
+    let popup: PDFAnnotation?
+
+    init(_ annotation: PDFAnnotation, on page: PDFPage, existed: Bool) {
+      self.page = page
+      self.annotation = annotation
+      self.existed = existed
+      color = annotation.color
+      contents = annotation.contents
+      bounds = annotation.bounds
+      popup = annotation.popup?.page === page ? annotation.popup : nil
+    }
+
+    func restore() {
+      if existed {
+        annotation.color = color
+        annotation.contents = contents
+        annotation.bounds = bounds
+        if !page.annotations.contains(where: { $0 === annotation }) { page.addAnnotation(annotation) }
+        if let popup, !page.annotations.contains(where: { $0 === popup }) { page.addAnnotation(popup) }
+      } else {
+        if let popup = annotation.popup, popup.page === page { page.removeAnnotation(popup) }
+        if annotation.page === page { page.removeAnnotation(annotation) }
+      }
+    }
+  }
+
+  private typealias Originals = [ObjectIdentifier: Original]
+  private var originals: Originals = [:]
+  private func rememberOriginal(_ annotation: PDFAnnotation, on page: PDFPage, existed: Bool) {
+    let id = ObjectIdentifier(annotation)
+    if originals[id] == nil {
+      originals[id] = Original(annotation, on: page, existed: existed)
+    }
+  }
+
+  private struct Submission {
+    let document: PDFDocument
+    let url: URL
+    var originals: Originals
+    let outcome = OSAllocatedUnfairLock<Result<Void, Error>?>(initialState: nil)
+  }
+  private var submissions: [Submission] = []
+  private let pdfWriter: AnnotationWriter
   private var writer: AnnotationWriter
   private let defaults: UserDefaults
   private let uptime: () -> TimeInterval
@@ -73,7 +132,7 @@ final class PDFAnnotationStore: ObservableObject {
   private let revisionDebouncer = Debouncer(interval: 0.3)
   private weak var document: PDFDocument?
   /// 写回持续失败只提示一次（防抖窗口内反复重试），写回恢复后复位
-  private var hasReportedWriteFailure = false
+  private var reportedWriteFailureURL: URL?
   /// sidecar 读取/解码失败（Bug 修复 6）：内存标注不完整，禁止写回覆盖原文件；
   /// 每次 attach 按加载结果重估（修复文件后重开即恢复写回）
   private var sidecarLoadFailed = false
@@ -82,6 +141,7 @@ final class PDFAnnotationStore: ObservableObject {
 
   init(writer: AnnotationWriter = LiveAnnotationWriter(), defaults: UserDefaults = .standard,
     uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+    self.pdfWriter = writer
     self.writer = writer
     self.defaults = defaults
     self.uptime = uptime
@@ -120,12 +180,14 @@ final class PDFAnnotationStore: ObservableObject {
     }
     guard self.document !== document || currentFileURL != target else { return }
     flushPendingWrites()
+    revisionDebouncer.cancel()
+    originals.removeAll()
     self.document = document
     currentFileURL = target
     // FR-4.7：按文件恢复只读模式与对应写回通道
     let sidecar = Self.persistedSidecarPaths(defaults: defaults).contains(target.path)
     isSidecarMode = sidecar
-    writer = sidecar ? SidecarAnnotationWriter(pdfURL: target) : LiveAnnotationWriter()
+    writer = sidecar ? SidecarAnnotationWriter(pdfURL: target) : pdfWriter
     if sidecar {
       // 只读模式：从 sidecar JSON 重建标注到页面（失败经 lastError 上报，Bug 修复 6）
       restoreSidecarAnnotations(into: document, url: target)
@@ -255,7 +317,7 @@ final class PDFAnnotationStore: ObservableObject {
     }
     defaults.set(Array(paths), forKey: Self.sidecarPathsKey)
     isSidecarMode = enabled
-    writer = enabled ? SidecarAnnotationWriter(pdfURL: url) : LiveAnnotationWriter()
+    writer = enabled ? SidecarAnnotationWriter(pdfURL: url) : pdfWriter
   }
 
   /// 从 sidecar JSON 重建标注到页面（只读模式）。
@@ -295,6 +357,7 @@ final class PDFAnnotationStore: ObservableObject {
   func add(_ annotation: PDFAnnotation, to page: PDFPage) {
     // 只读：PDFKit 不再对它提供原生选中/拖动手柄——交互全走我们自己的通道
     //（点选 → 虚线框 + 编辑条；批注 → 自绘 popover）
+    rememberOriginal(annotation, on: page, existed: false)
     Self.lockNativeInteraction(of: annotation)
     page.addAnnotation(annotation)
     markDirty()
@@ -302,6 +365,7 @@ final class PDFAnnotationStore: ObservableObject {
 
   /// 移除标注并调度写回（便签型标注连带移除 Popup 伴侣）
   func remove(_ annotation: PDFAnnotation, from page: PDFPage) {
+    rememberOriginal(annotation, on: page, existed: true)
     if let popup = annotation.popup, popup.page === page {
       page.removeAnnotation(popup)
     }
@@ -311,6 +375,7 @@ final class PDFAnnotationStore: ObservableObject {
 
   /// 变更标注属性（颜色等）并调度写回
   func update(_ annotation: PDFAnnotation, mutate: (PDFAnnotation) -> Void) {
+    if let page = annotation.page { rememberOriginal(annotation, on: page, existed: true) }
     mutate(annotation)
     markDirty()
   }
@@ -466,7 +531,7 @@ final class PDFAnnotationStore: ObservableObject {
         self.scheduleBackgroundWrite()
         return
       }
-      self.writeBackInBackground()
+      self.flushPendingWrites()
     }
   }
 
@@ -478,33 +543,70 @@ final class PDFAnnotationStore: ObservableObject {
   func flushPendingWrites(blocking: Bool = false) {
     debouncer.cancel()
     hasDeferredWrites = false
-    guard let job = prepareWriteJob() else { return }
-    if blocking {
-      let result = Self.commitQueue.sync {
-        Result { try job.writer.commit(job.entries, to: job.url) }
-      }
-      finish(result, url: job.url)
-    } else {
-      Self.commitQueue.async { [weak self] in
-        let result = Result { try job.writer.commit(job.entries, to: job.url) }
-        Task { @MainActor in
-          self?.finish(result, url: job.url)
+    drainCompletedWrites()
+    if hasUnsavedChanges, let document, let url = currentFileURL {
+      let submission = Submission(document: document, url: url, originals: originals)
+      submissions.append(submission)
+      originals.removeAll()
+      hasUnsavedChanges = false
+      let outcome = submission.outcome
+      do {
+        let job = try prepareWriteJob(document: document, url: url)
+        Self.commitQueue.async { [weak self] in
+          let result = Result { try job.writer.commit(job.entries, to: job.url) }
+          outcome.withLock { $0 = result }
+          DispatchQueue.main.async { self?.drainCompletedWrites() }
         }
+      } catch {
+        outcome.withLock { $0 = .failure(error) }
+        drainCompletedWrites()
       }
+    }
+    if blocking {
+      // Drain earlier asynchronous saves too, even when there are no new edits.
+      Self.commitQueue.sync {}
+      drainCompletedWrites()
     }
   }
 
-  /// 防抖到点的写回：主线程只把标注收成纯数据，重绘与落盘全在后台副本上做——
-  /// PDFDocument.dataRepresentation() 会把每一页重新绘制一遍（采样实锤 0.4~1.5s），
-  /// 留在主线程就是每次标注动作后的整秒卡顿
-  private func writeBackInBackground() {
-    guard let job = prepareWriteJob() else { return }
-    Self.commitQueue.async { [weak self] in
-      let result = Result { try job.writer.commit(job.entries, to: job.url) }
-      Task { @MainActor in
-        self?.finish(result, url: job.url)
+  // Each snapshot includes its predecessors. If another snapshot is already
+  // queued, its outcome decides whether those edits actually reached disk.
+  private func drainCompletedWrites() {
+    while let first = submissions.first, let result = first.outcome.withLock({ $0 }) {
+      submissions.removeFirst()
+      if case .failure = result {
+        if let next = submissions.firstIndex(where: { $0.document === first.document }) {
+          submissions[next].originals.merge(first.originals) { _, original in original }
+          continue
+        }
+        rollback(first)
       }
+      finish(result, url: first.url)
     }
+  }
+
+  private func rollback(_ submission: Submission) {
+    guard !submission.originals.isEmpty else { return }
+    let active = document === submission.document
+    for (id, original) in submission.originals {
+      if active {
+        // An independent edit made during the save keeps its own deadline.
+        // Edits to a newly rejected annotation cannot outlive that annotation.
+        originals.removeValue(forKey: id)
+      }
+      original.restore()
+    }
+    if active {
+      if originals.isEmpty {
+        debouncer.cancel()
+        revisionDebouncer.cancel()
+        hasDeferredWrites = false
+        hasUnsavedChanges = false
+      }
+      revision += 1
+    }
+    didRollback.send(Rollback(pages: Set(submission.originals.values.map(\.page)),
+      affected: Set(submission.originals.keys)))
   }
 
   /// 待落盘快照（Sendable：跨线程只带纯数据与目的地，不带 PDFKit 对象）
@@ -520,52 +622,35 @@ final class PDFAnnotationStore: ObservableObject {
     qos: .utility
   )
 
-  /// 定格待落盘快照（读 PDFKit 对象，必须在主线程）；nil = 无需写回或提取已失败
-  private func prepareWriteJob() -> WriteJob? {
-    guard hasUnsavedChanges, let document, let url = currentFileURL else { return nil }
-    // 最后一道闸：文档与目的地必须是同一文件。attach 已按文档自带 URL 纠正错配，
-    // 万一被绕过也绝不能写——把 A 文档写进 B 文件是不可逆的数据损失（实测毁掉过原稿）
+  /// Only pure data crosses the serial writer queue, never the live PDFKit objects.
+  private func prepareWriteJob(document: PDFDocument, url: URL) throws -> WriteJob {
     if let documentURL = document.documentURL, !Self.isSameFile(documentURL, url) {
-      Logger.pdf.error(
-        "写回目的地与文档不一致，已拒写: 文档=\(documentURL.path, privacy: .public) 目的地=\(url.path, privacy: .public)"
-      )
-      return nil
+      Logger.pdf.error("写回目的地与文档不一致，已拒写")
+      throw AnnotationWriteError.writeFailed
     }
-    // sidecar 加载失败后禁止写回（Bug 修复 6）：内存标注不完整，写回会用残缺数据
-    // 覆盖原 sidecar；用户已在加载失败提示中被告知（修复/删除损坏文件后重开即恢复写回）
     if isSidecarMode, sidecarLoadFailed {
-      Logger.pdf.error("sidecar 加载失败后跳过写回，避免覆盖原文件: \(url.path, privacy: .public)")
-      return nil
+      Logger.pdf.error("sidecar 加载失败后跳过写回，避免覆盖原文件")
+      throw AnnotationWriteError.writeFailed
     }
-    do {
-      let entries = try writer.snapshot(document: document)
-      // 快照已定格，此后的改动归下一次写回
-      hasUnsavedChanges = false
-      return WriteJob(writer: writer, entries: entries, url: url)
-    } catch {
-      finish(.failure(error), url: url)
-      return nil
-    }
+    return WriteJob(writer: writer, entries: try writer.snapshot(document: document), url: url)
   }
 
   private func finish(_ result: Result<Void, Error>, url: URL) {
     switch result {
     case .success:
-      hasReportedWriteFailure = false
+      reportedWriteFailureURL = nil
       Logger.pdf.debug("标注已写回: \(url.lastPathComponent, privacy: .public)")
     case .failure(let error):
-      // 脏标记置回：下次变更或兜底 flush 会重试
-      hasUnsavedChanges = true
       Logger.pdf.error("标注写回失败 \(url.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
       // 持续失败只提示一次（每次标注变更都会重试），避免弹窗轰炸
-      guard !hasReportedWriteFailure else { return }
-      hasReportedWriteFailure = true
+      guard reportedWriteFailureURL != url else { return }
+      reportedWriteFailureURL = url
       // FR-7.4 审查修复：权限不足（Finder 裸开工作区外 PDF，仅文件授权无法在
       // 同目录新建 .bak/.tmp/.json）时附补救引导——文案层解决，不加额外按钮
       if Self.isPermissionError(error) {
-        lastError = String(localized: "标注写回失败「\(url.lastPathComponent)」：\(error.localizedDescription)。文件位于工作区外，设为工作区后即可正常标注。")
+        lastError = String(localized: "标注写回失败「\(url.lastPathComponent)」：\(error.localizedDescription)。本次更改已撤销。请检查写入权限，或将文件所在目录设为工作区后重试。")
       } else {
-        lastError = String(localized: "标注写回失败「\(url.lastPathComponent)」：\(error.localizedDescription)")
+        lastError = String(localized: "标注写回失败「\(url.lastPathComponent)」：\(error.localizedDescription)。本次更改已撤销。")
       }
     }
   }

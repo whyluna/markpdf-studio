@@ -7,6 +7,8 @@ import { EditorView } from "@codemirror/view";
 import { EditorState } from "@codemirror/state";
 import { forceParsing } from "@codemirror/language";
 import { t } from "./strings.js";
+import { slugifyHeading } from "./extended.js";
+import * as Bridge from "./bridge.js";
 
 /* ---------- 标题提取 ---------- */
 
@@ -101,7 +103,13 @@ export function buildExportHTML({ title, theme, inlineStyles, cssHrefs, contentH
   const contentClass = classes?.content || "cm-content";
   // 导出页整页流式布局（编辑器壳是内滚动容器，导出文档应整页滚动，否则 body 只有一屏高）
   const exportOverrides = `
-html, body { margin: 0; height: auto !important; }
+html, body { margin: 0; height: auto !important; display: block; }
+.cm-content { white-space: pre-wrap; }
+.cm-link, .cm-toc-item, .cm-footnote-ref, .cm-footnote-backref { cursor: pointer; }
+.cm-toc-item { display: block; text-decoration: none; }
+.cm-editor .cm-scroller { display:block; }
+.cm-content .code-language:after { display:none; }
+@media print { .cm-editor .cm-scroller {overflow:visible!important} }
 .cm-editor, .cm-scroller { height: auto !important; overflow-y: visible !important; }
 .cm-scroller { overflow-x: auto; }
 `;
@@ -109,103 +117,120 @@ html, body { margin: 0; height: auto !important; }
 <html data-theme="${escapeHTML(theme)}">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="script-src 'none'; object-src 'none'; base-uri 'none'">
 <title>${escapeHTML(title)}</title>
 ${styles}
 ${links}
 <style>${exportOverrides}</style>
 </head>
 <body>
-<div class="${escapeHTML(editorClass)}"><div class="${escapeHTML(scrollerClass)}"><div class="${escapeHTML(contentClass)}">
-${contentHTML}
-</div></div></div>
+<div class="${escapeHTML(editorClass)}"><div class="${escapeHTML(scrollerClass)}"><div class="${escapeHTML(contentClass)}">${contentHTML}</div></div></div>
 </body>
 </html>`;
 }
 
 /* ---------- 离屏渲染 ---------- */
 
-// rAF 兜底（jsdom 等无 rAF 的环境退化为宏任务）
-const nextFrame =
-  typeof requestAnimationFrame === "function"
-    ? requestAnimationFrame
-    : (f) => setTimeout(f, 0);
+function asAnchor(node, href) {
+  if (!href || /[\x00-\x1f]/.test(href) || (/^[a-z][\w+.-]*:/i.test(href.trim()) && !/^(https?:|mailto:)/i.test(href.trim()))) return;
+  const link = document.createElement("a");
+  link.className = node.className;
+  link.style.cssText = node.style.cssText;
+  if (node.id) link.id = node.id;
+  link.setAttribute("href", href);
+  link.append(...node.childNodes);
+  node.replaceWith(link);
+}
 
-/**
- * 离屏重渲染文档为 .cm-content 的 innerHTML。
- * 关键机制：CM「打印模式」（viewState.printing = true，官方 beforeprint 事件同款）——
- * pixelViewport 取全文范围、视口不再受限。普通渲染态 CM 视口只算「窗口内可见部分」
- * （源码实锤：visiblePixelRange 按窗口裁剪；不可见编辑器 measure 直接 return 0），
- * 任何离屏/超高滚动器花招都无法让视口覆盖全文（用户长文档导出截断的根因）。
- * 打印模式 + measure() 一次同步测量即全渲染，离屏 webview（无 rAF）也能完成。
- * 返回渲染内容、外壳类名（主题 hash 类，导出排版与编辑态一致的关键）与页面样式
- * （在临时 view 销毁前收集，style-mod 卸载后其样式会从 head 移除）。
- */
-export function renderExportContent(docText, extensions, baseURL) {
-  return new Promise((resolve) => {
-    const holder = document.createElement("div");
-    holder.setAttribute("aria-hidden", "true");
-    // 在屏但不可见（inWindow 判断需要；visibility:hidden 不影响布局与测量）
-    holder.style.cssText = "position:fixed;left:0;top:0;width:900px;z-index:-100;visibility:hidden";
-    holder.style.height = "5000px";
-    document.body.appendChild(holder);
-    const view = new EditorView({
-      parent: holder,
-      state: EditorState.create({ doc: docText, extensions }),
-    });
-    // 强制同步解析全文：lezer 按时间预算增量解析，新建视图的语法树是残缺的
-    // （装饰只覆盖已解析前缀，导出后半段变源码——离屏 webview 无 rAF 等不到后台解析）。
-    // 单次调用默认预算仅 100ms，大文档尾部可能解析不完——循环推进直至完备（封顶 3s）
-    const parseDeadline = Date.now() + 3000;
+async function prepareExport(root) {
+  const all = selector => [...root.querySelectorAll(selector)];
+  await Promise.all(all(".cm-mermaid").map(el => el.renderComplete));
+  if (root.querySelector(".cm-mermaid:not(.cm-mermaid-done)")) throw Error("Mermaid");
+  const images = new Map();
+  await Promise.all(all("img.cm-rendered-image").map(async img => {
+    const src = img.originalSource || img.getAttribute("src");
+    if (!src) throw Error("Missing image");
+    if (!src?.startsWith("markpdf-file:")) return;
+    if (!images.has(src)) images.set(src, Bridge.request("editor.exportImage", { src }));
+    const data = await images.get(src);
+    if (!data?.src) throw Error("Unreadable local image");
+    img.src = data.src;
+  }));
+  if (root.querySelector(".cm-image-broken")) throw Error("Missing image");
+  // Transform a detached clone. The active CodeMirror observer must never see these edits.
+  const copy = root.cloneNode(true);
+  const lineIDs = new Map();
+  const ids = new Set();
+  for (const a of copy.querySelectorAll("[data-anchor]")) {
+    if (!ids.has(a.dataset.anchor)) a.id = a.dataset.anchor;
+    ids.add(a.dataset.anchor);
+  }
+  for (const h of copy.querySelectorAll("[data-heading-line]")) {
+    const base = slugifyHeading(h.textContent) || "heading";
+    let id = base;
+    for (let i = 1; ids.has(id); i++) id = base + "-" + i;
+    h.id = id;
+    ids.add(id);
+    lineIDs.set(h.dataset.headingLine, id);
+  }
+  for (const link of copy.querySelectorAll("[data-link-url]")) asAnchor(link, link.dataset.linkUrl);
+  for (const toc of copy.querySelectorAll(".cm-toc-item")) {
+    if (lineIDs.has(toc.dataset.line)) asAnchor(toc, "#" + lineIDs.get(toc.dataset.line));
+  }
+  for (const def of copy.querySelectorAll("[data-definition]")) {
+    const key = def.dataset.definition;
+    def.id = "fn-" + key;
+    let index = 0;
+    for (const ref of copy.querySelectorAll("[data-note]")) {
+      if (ref.dataset.note !== key) continue;
+      ref.id = "fnref-" + key + "-" + (++index);
+      asAnchor(ref, "#" + def.id);
+    }
+    const back = def.querySelector(".cm-footnote-backref");
+    if (back && index) asAnchor(back, "#fnref-" + key + "-1");
+  }
+  for (const row of copy.querySelectorAll(".code-row")) {
+    if (row.nextElementSibling) row.append("\n");
+  }
+  for (const el of copy.querySelectorAll(".block-tools, .code-picker, .cm-widgetBuffer, .cm-gap, .cm-lineWrapping > br.cm-trailingBreak")) el.remove();
+  for (const box of copy.querySelectorAll("input[type=checkbox]")) box.disabled = true;
+  return copy.innerHTML;
+}
+
+export async function renderExportContent(docText, extensions, baseURL) {
+  const holder = document.createElement("div");
+  holder.style.cssText = "position:fixed;left:0;top:0;width:900px;height:5000px;z-index:-100;visibility:hidden";
+  holder.setAttribute("aria-hidden", "true");
+  document.body.append(holder);
+  let view;
+  try {
+    view = new EditorView({parent:holder,state:EditorState.create({doc:docText,extensions})});
+    const deadline = Date.now() + 5000;
     while (!forceParsing(view, view.state.doc.length, 500)) {
-      if (Date.now() >= parseDeadline) break;
+      if (Date.now() >= deadline) throw Error("Incomplete parse");
     }
-
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      // 图片链接重写：markpdf-file:// 绝对地址 → 相对/ file:// 可分享地址
-      for (const img of view.dom.querySelectorAll("img")) {
-        const src = img.getAttribute("src");
-        const rewritten = rewriteImgSrc(src, baseURL);
-        if (rewritten !== src) img.setAttribute("src", rewritten);
-      }
-      const result = {
-        html: view.contentDOM.innerHTML,
-        classes: {
-          editor: view.dom.className,
-          scroller: view.scrollDOM.className,
-          content: view.contentDOM.className,
-        },
-        styles: collectPageStyles(),
-      };
-      view.destroy();
-      holder.remove();
-      resolve(result);
-    };
-
-    view.viewState.printing = true;
-    view.measure();
-    // 同步路径：打印模式下一次测量视口即覆盖全文（离屏 webview 无 rAF，必须同步完成）
-    if (view.viewport.to >= view.state.doc.length) {
-      finish();
-      return;
+    do {
+      view.viewState.printing = true;
+      view.measure();
+      if (view.viewport.from === 0 && view.viewport.to >= view.state.doc.length) break;
+      if (Date.now() >= deadline) throw Error("Incomplete document");
+      await new Promise(resolve => setTimeout(resolve, 20));
+    } while (true);
+    const html = await prepareExport(view.contentDOM);
+    const styles = collectPageStyles();
+    if (typeof __KATEX_EXPORT_CSS__ === "string") {
+      if (html.includes('class="katex')) styles.inlineStyles.push(__KATEX_EXPORT_CSS__);
+      styles.cssHrefs = [];
     }
-
-    // 兜底：逐帧复核（在窗环境）+ 3s 超时（渲染多少算多少，绝不 hang）
-    const start = Date.now();
-    const check = () => {
-      nextFrame(() => {
-        view.requestMeasure();
-        if (view.viewport.to >= view.state.doc.length || Date.now() - start > 3000) {
-          finish();
-        } else {
-          check();
-        }
-      });
+    return {
+      html, styles,
+      classes: { editor:view.dom.className, scroller:view.scrollDOM.className, content:view.contentDOM.className },
     };
-    check();
-  });
+  } finally {
+    view?.destroy();
+    holder.remove();
+  }
 }
 
 /**

@@ -1,6 +1,234 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "目录" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Contents" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "目录" } }
+      }
+    },
+    "表格全宽" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Full-width tables" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "表格全宽" } }
+      }
+    },
+    "关闭时表格与正文对齐，超宽内容在表格内横向滚动" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "When off, tables align with the text and scroll horizontally if needed." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "关闭时表格与正文对齐，超宽内容在表格内横向滚动" } }
+      }
+    },
+    "大纲与书签" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Outline & Bookmarks" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "大纲与书签" } }
+      }
+    },
+    "工作区通用" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Workspace" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "工作区通用" } }
+      }
+    },
+    "右侧面板" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Inspector" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "右侧面板" } }
+      }
+    },
+    "文档" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Document" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "文档" } }
+      }
+    },
+    "%@ 字 · 约 %lld 分钟" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%@ words · %lld min read" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "%@ 字 · 约 %lld 分钟" } }
+      }
+    },
+    "文档统计" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Document Statistics" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "文档统计" } }
+      }
+    },
+    "%@ 字符" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%@ characters" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "%@ 字符" } }
+      }
+    },
+    "%lld 行" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld lines" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "%lld 行" } }
+      }
+    },
+    "%lld 个标题" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld headings" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "%lld 个标题" } }
+      }
+    },
+    "切换全宽" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Toggle Full Width" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "切换全宽" } }
+      }
+    },
+    "正在打开…" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Opening…" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "正在打开…" } }
+      }
+    },
+    "未保存" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Unsaved" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "未保存" } }
+      }
+    },
+    "已保存" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Saved" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已保存" } }
+      }
+    },
+    "草稿" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Draft" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "草稿" } }
+      }
+    },
+    "固定宽度" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Fixed" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "固定宽度" } }
+      }
+    },
+    "全宽" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Full" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "全宽" } }
+      }
+    },
+    "页面宽度" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Page Width" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "页面宽度" } }
+      }
+    },
+    "代码行号" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Code line numbers" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "代码行号" } }
+      }
+    },
+    "代码自动换行" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Wrap code" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "代码自动换行" } }
+      }
+    },
+    "恢复默认排版" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Reset Typography" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "恢复默认排版" } }
+      }
+    },
+    "排版与页面宽度" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Typography and Page Width" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "排版与页面宽度" } }
+      }
+    },
+    "排版" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Typography" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "排版" } }
+      }
+    },
+    "暂时无法读取编辑器内容。请等文档加载完成后重试。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Cannot read the editor yet. Wait for the document to load and try again." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "暂时无法读取编辑器内容。请等文档加载完成后重试。" } }
+      }
+    },
+    "该文件已在编辑器中打开，请使用其他文件名。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "This file is already open. Choose a different name." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "该文件已在编辑器中打开，请使用其他文件名。" } }
+      }
+    },
+    "要保存对文档所做的更改吗？" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Save your changes to this document?" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "要保存对文档所做的更改吗？" } }
+      }
+    },
+    "如果不保存，这些更改将丢失。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Your changes will be lost if you don’t save them." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "如果不保存，这些更改将丢失。" } }
+      }
+    },
+    "另存为…" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Save As…" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "另存为…" } }
+      }
+    },
+    "不保存" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Don’t Save" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "不保存" } }
+      }
+    },
+    "文件已被其他程序修改。已保留编辑内容，请另存副本或检查磁盘版本。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Another app changed this file. Your edits are still here. Save a copy or check the file on disk." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "文件已被其他程序修改。已保留编辑内容，请另存副本或检查磁盘版本。" } }
+      }
+    },
+    "无法读取本地图片，请检查图片路径和访问权限。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Cannot read a local image. Check its path and permissions." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "无法读取本地图片，请检查图片路径和访问权限。" } }
+      }
+    },
+    "图表渲染失败，请检查 Mermaid 语法。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Diagram rendering failed. Check the Mermaid syntax." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "图表渲染失败，请检查 Mermaid 语法。" } }
+      }
+    },
+    "请等待笔记加载完成。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Wait for the note to finish loading." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "请等待笔记加载完成。" } }
+      }
+    },
+    "无法保存笔记" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Could not save the note" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "无法保存笔记" } }
+      }
+    },
+    "请等待文档载入并切换到编辑模式" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Wait for the document to load and switch to editing mode." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "请等待文档载入并切换到编辑模式" } }
+      }
+    },
+    "修改已保留在编辑器中，尚未写入磁盘" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Your changes are in the editor but could not be saved." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "修改已保留在编辑器中，尚未写入磁盘" } }
+      }
+    },
     "目录（从目录页提取）" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Contents (from contents pages)" } },
@@ -3024,34 +3252,34 @@
         }
       }
     },
-    "标注写回失败「%@」：%@" : {
+    "标注写回失败「%@」：%@。本次更改已撤销。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Failed to write annotations back to “%1$@”: %2$@"
+            "value" : "Could not save annotations to “%1$@”. %2$@ The changes were reverted."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "标注写回失败「%@」：%@"
+            "value" : "标注写回失败「%@」：%@。本次更改已撤销。"
           }
         }
       }
     },
-    "标注写回失败「%@」：%@。文件位于工作区外，设为工作区后即可正常标注。" : {
+    "标注写回失败「%@」：%@。本次更改已撤销。请检查写入权限，或将文件所在目录设为工作区后重试。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Failed to write annotations back to “%@”: %@. The file is outside the workspace; set its folder as the workspace to annotate normally."
+            "value" : "Could not save annotations to “%@”. %@. The changes were reverted. Check write access or open the containing folder as a workspace and try again."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "标注写回失败「%@」：%@。文件位于工作区外，设为工作区后即可正常标注。"
+            "value" : "标注写回失败「%@」：%@。本次更改已撤销。请检查写入权限，或将文件所在目录设为工作区后重试。"
           }
         }
       }

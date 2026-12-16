@@ -358,23 +358,29 @@ final class AIChatStore: ObservableObject {
   // MARK: - 意图
 
   /// 发送：运行绑定发起线程（切走后继续跑、写回原线程）；同线程已有运行则忽略
-  func send(_ question: String) {
+  @Published var composerDrafts: [String: String] = [:]
+  var composerDraft: String {
+    get { composerDrafts[activeDocKey] ?? "" }
+    set { composerDrafts[activeDocKey] = newValue.isEmpty ? nil : newValue }
+  }
+
+  @discardableResult
+  func send(_ question: String) -> Bool {
     let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty, runs[activeDocKey] == nil else { return }
+    guard !trimmed.isEmpty, runs[activeDocKey] == nil else { return false }
     // 首次使用 AI 前隐私告知（手动动作，允许弹窗）
-    guard AIPrivacyGate.ensureAcknowledged(store: settings) else { return }
+    guard AIPrivacyGate.ensureAcknowledged(store: settings) else { return false }
     guard let selection = settings.chatSelection else {
       threadFailures[activeDocKey] = String(localized: "未启用任何 AI Provider，请到 设置 → AI 配置并启用")
       refreshPhase()
-      return
+      return false
     }
     threadFailures[activeDocKey] = nil
     compactIfNeeded(resolved: selection)
     let key = activeDocKey
     phase = .streaming
-    runs[key] = Task { [weak self] in
-      await self?.prepareAndRun(question: trimmed, resolved: selection, key: key)
-    }
+    runs[key] = prepareRun(question: trimmed, resolved: selection, key: key)
+    return true
   }
 
   /// 停止激活线程的运行（面板停止按钮只作用于正在看的线程）
@@ -503,7 +509,7 @@ final class AIChatStore: ObservableObject {
 
   // MARK: - 组装与 agent 循环
 
-  private func prepareAndRun(question: String, resolved: AISettingsStore.ResolvedModel, key: String) async {
+  private func prepareRun(question: String, resolved: AISettingsStore.ResolvedModel, key: String) -> Task<Void, Never> {
     let includeSelection = settings.settings.contextIncludeSelection
     let includeDocument = settings.settings.contextIncludeDocument
     // 检索工具随「检索工作区」开关（隐私边界：为回答问题读文件）；
@@ -527,84 +533,90 @@ final class AIChatStore: ObservableObject {
       replyTokens: replyTokens
     )
 
-    // ① 选区
-    var selectionText: String?
-    if includeSelection {
-      if contextSources.isPDFActive() {
-        selectionText = contextSources.pdfSelection()
-      } else {
-        selectionText = await withCheckedContinuation { continuation in
-          contextSources.mdSelection { continuation.resume(returning: $0) }
+    // Capture the originating document before awaiting the async selection bridge.
+    let snapshot = includeDocument ? contextSources.activeDocument(documentBudget + 1) : nil
+    let sections = (snapshot?.text.count ?? 0) > documentBudget ? contextSources.documentSections() : nil
+    // Start the bridge request synchronously so it targets the same tab as the document.
+    let selection = AsyncStream<String> { continuation in
+      let complete: (String?) -> Void = { text in
+        if let text { continuation.yield(text) }
+        continuation.finish()
+      }
+      if !includeSelection { complete(nil) }
+      else if contextSources.isPDFActive() { complete(contextSources.pdfSelection()) }
+      else { contextSources.mdSelection(complete) }
+    }
+    return Task { [weak self] in
+      var iterator = selection.makeAsyncIterator()
+      let selectionText = await iterator.next()
+      guard let self, !Task.isCancelled else { return }
+      var document = snapshot
+
+      // ② 当前文档：预算内整文；超预算且可切节 → 两遍路由（失败回退头部截断）
+      var annotation: String?
+      if let doc = document, doc.text.count > documentBudget,
+        let sections, sections.count > 1,
+        let routed = await routeSections(question: question, sections: sections, resolved: resolved, budget: documentBudget) {
+        document = (name: doc.name, text: routed.text)
+        annotation = routed.note
+      }
+      guard !Task.isCancelled else { return }
+
+      // 上轮变更集的审查结果（应用/拒绝/撤销）回传模型——它需知道真实落盘状态
+      let outcomeNotes = changeStore.consumeOutcomeNotes(bucket: key)
+      let built = AIContextBuilder.buildUserMessage(
+        question: question,
+        selection: selectionText,
+        document: document,
+        documentBudget: documentBudget,
+        documentAnnotation: annotation,
+        changeOutcome: outcomeNotes.isEmpty ? nil : outcomeNotes.joined(separator: "\n")
+      )
+
+      // UI 行（写进运行线程；仍是激活线程时镜像到面板）
+      mutateThread(key) { thread in
+        var userRow = ChatMessage(role: .user, content: question)
+        userRow.contextSummary = built.summary
+        userRow.promptQuestion = question
+        thread.messages.append(userRow)
+        var assistantRow = ChatMessage(role: .assistant, content: "")
+        assistantRow.isStreaming = true
+        thread.messages.append(assistantRow)
+      }
+
+      // 组装 outgoing：system(+工具指引) + L2 摘要 + L1 历史原文 + 当轮 user
+      let thread = threads[key] ?? Thread()
+      var systemPrompt = AIContextBuilder.systemPrompt()
+      if readToolsEnabled {
+        systemPrompt += "\n\n" + AIWorkspaceTools.systemHint(fileNames: workspace.files.map(\.lastPathComponent))
+      }
+      if writeEnabled {
+        // 写作纪律 + 本应用 Markdown 方言速查（FR-AI.5）
+        systemPrompt += "\n\n" + AIToolRegistry.writingHint()
+      }
+      let historySource = Array(thread.messages.dropLast(2)[min(thread.summarizedCount, max(thread.messages.count - 2, 0))...])
+        .map { message in
+          AIChatMessage(role: message.role, content: message.role == .user ? (message.promptQuestion ?? message.content) : message.content)
         }
-      }
-    }
-    guard !Task.isCancelled else { return }
+      var outgoing: [AIChatMessage] = [.system(systemPrompt)]
+      outgoing += AIContextBuilder.historyMessages(
+        historySource,
+        rollingSummary: thread.rollingSummary,
+        charBudget: AIModelContext.historyCharBudget(contextTokens: resolved.contextTokens)
+      )
+      outgoing.append(.user(built.userMessage))
 
-    // ② 当前文档：预算内整文；超预算且可切节 → 两遍路由（失败回退头部截断）
-    var document = includeDocument ? contextSources.activeDocument(documentBudget + 1) : nil
-    var annotation: String?
-    if let doc = document, doc.text.count > documentBudget,
-      let sections = contextSources.documentSections(), sections.count > 1,
-      let routed = await routeSections(question: question, sections: sections, resolved: resolved, budget: documentBudget) {
-      document = (name: doc.name, text: routed.text)
-      annotation = routed.note
+      await runAgentLoop(
+        outgoing: outgoing,
+        resolved: resolved,
+        replyTokens: replyTokens,
+        readToolsEnabled: readToolsEnabled,
+        writeEnabled: writeEnabled,
+        workspaceRoot: workspace.root,
+        workspaceFiles: workspace.files,
+        key: key
+      )
     }
-    guard !Task.isCancelled else { return }
-
-    // 上轮变更集的审查结果（应用/拒绝/撤销）回传模型——它需知道真实落盘状态
-    let outcomeNotes = changeStore.consumeOutcomeNotes(bucket: key)
-    let built = AIContextBuilder.buildUserMessage(
-      question: question,
-      selection: selectionText,
-      document: document,
-      documentBudget: documentBudget,
-      documentAnnotation: annotation,
-      changeOutcome: outcomeNotes.isEmpty ? nil : outcomeNotes.joined(separator: "\n")
-    )
-
-    // UI 行（写进运行线程；仍是激活线程时镜像到面板）
-    mutateThread(key) { thread in
-      var userRow = ChatMessage(role: .user, content: question)
-      userRow.contextSummary = built.summary
-      userRow.promptQuestion = question
-      thread.messages.append(userRow)
-      var assistantRow = ChatMessage(role: .assistant, content: "")
-      assistantRow.isStreaming = true
-      thread.messages.append(assistantRow)
-    }
-
-    // 组装 outgoing：system(+工具指引) + L2 摘要 + L1 历史原文 + 当轮 user
-    let thread = threads[key] ?? Thread()
-    var systemPrompt = AIContextBuilder.systemPrompt()
-    if readToolsEnabled {
-      systemPrompt += "\n\n" + AIWorkspaceTools.systemHint(fileNames: workspace.files.map(\.lastPathComponent))
-    }
-    if writeEnabled {
-      // 写作纪律 + 本应用 Markdown 方言速查（FR-AI.5）
-      systemPrompt += "\n\n" + AIToolRegistry.writingHint()
-    }
-    let historySource = Array(thread.messages.dropLast(2)[min(thread.summarizedCount, max(thread.messages.count - 2, 0))...])
-      .map { message in
-        AIChatMessage(role: message.role, content: message.role == .user ? (message.promptQuestion ?? message.content) : message.content)
-      }
-    var outgoing: [AIChatMessage] = [.system(systemPrompt)]
-    outgoing += AIContextBuilder.historyMessages(
-      historySource,
-      rollingSummary: thread.rollingSummary,
-      charBudget: AIModelContext.historyCharBudget(contextTokens: resolved.contextTokens)
-    )
-    outgoing.append(.user(built.userMessage))
-
-    await runAgentLoop(
-      outgoing: outgoing,
-      resolved: resolved,
-      replyTokens: replyTokens,
-      readToolsEnabled: readToolsEnabled,
-      writeEnabled: writeEnabled,
-      workspaceRoot: workspace.root,
-      workspaceFiles: workspace.files,
-      key: key
-    )
   }
 
   /// 运行期线程写入统一入口：改线程表（updatedAt 仅实际变化时刷新）；
@@ -733,6 +745,9 @@ final class AIChatStore: ObservableObject {
       let description = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
       let safe = (error as? AIServiceError)?.logSafeDescription ?? "未知错误"
       Logger.ai.error("AI 对话失败: \(safe, privacy: .public)")
+      if composerDrafts[key] == nil {
+        composerDrafts[key] = threads[key]?.messages.last(where: { $0.role == .user })?.promptQuestion
+      }
       threadFailures[key] = description
       finishRun(key: key)
       return

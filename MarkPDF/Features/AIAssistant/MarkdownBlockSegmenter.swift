@@ -14,6 +14,7 @@ enum MarkdownBlockSegmenter {
     var paragraphLines: [String] = []
     var codeLines: [String] = []
     var codeLanguage: String?
+    var opening = ""
     var inFence = false
 
     func flushParagraph() {
@@ -24,15 +25,21 @@ enum MarkdownBlockSegmenter {
 
     for line in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
       let trimmed = line.trimmingCharacters(in: .whitespaces)
-      if trimmed.hasPrefix("```") {
+      let marker = trimmed.prefix(while: { $0 == trimmed.first })
+      if marker.count >= 3, marker.first == "`" || marker.first == "~" {
         if inFence {
+          guard trimmed == marker, marker.first == opening.first, marker.count >= opening.count else {
+            codeLines.append(String(line))
+            continue
+          }
           result.append(.code(language: codeLanguage, code: codeLines.joined(separator: "\n")))
           codeLines = []
           codeLanguage = nil
           inFence = false
         } else {
           flushParagraph()
-          let lang = trimmed.dropFirst(3).trimmingCharacters(in: .whitespaces)
+          opening = String(marker)
+          let lang = trimmed.dropFirst(marker.count).trimmingCharacters(in: .whitespaces)
           codeLanguage = lang.isEmpty ? nil : lang
           inFence = true
         }

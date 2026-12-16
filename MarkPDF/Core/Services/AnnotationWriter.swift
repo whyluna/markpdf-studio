@@ -78,24 +78,21 @@ final class LiveAnnotationWriter: AnnotationWriter, @unchecked Sendable {
     guard let data = document.dataRepresentation() else {
       throw AnnotationWriteError.writeFailed
     }
-    // 3. 原子写回：先写临时文件再替换
-    let tmpURL = url.deletingLastPathComponent()
-      .appendingPathComponent(".\(url.lastPathComponent).tmp")
+    // 3. Never unlink the live PDF as a fallback. If replacement is denied,
+    // keep both the saved document and a complete, recoverable pending copy.
+    let folder = url.deletingLastPathComponent()
+    let preferred = folder.appendingPathComponent(".\(url.lastPathComponent).tmp")
+    let tmpURL = fm.fileExists(atPath: preferred.path)
+      ? folder.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
+      : preferred
+    try data.write(to: tmpURL, options: .withoutOverwriting)
     do {
-      try data.write(to: tmpURL)
+      _ = try fm.replaceItemAt(url, withItemAt: tmpURL)
     } catch {
-      try? fm.removeItem(at: tmpURL)  // 清理可能的半截临时文件
-      throw error
+      // FileManager may consume or truncate the temporary file on failure.
+      try data.write(to: tmpURL, options: .atomic)
+      guard !fm.fileExists(atPath: url.path) else { throw error }
+      try fm.moveItem(at: tmpURL, to: url)
     }
-    if let result = try? fm.replaceItemAt(url, withItemAt: tmpURL), result != nil {
-      return
-    }
-    // replaceItemAt 不可用时降级为移动（同卷 rename，仍近原子）。
-    // 其失败后 tmp 状态未定义（可能被消耗或留下损坏文件，探针+回归测试实锤）——降级前总是重写；
-    // moveItem 失败必须保留 tmp：原文件可能已被移除，tmp 是唯一含最新标注的完整副本
-    //（若此处清理 tmp，仅剩的 .bak 是无标注原件，标注会全部丢失）
-    try data.write(to: tmpURL)
-    _ = try? fm.removeItem(at: url)
-    try fm.moveItem(at: tmpURL, to: url)
   }
 }

@@ -296,6 +296,19 @@ body{
 ::-webkit-scrollbar-thumb{background:rgba(120,120,128,.35);border-radius:5px;border:2px solid transparent;background-clip:content-box}
 ::-webkit-scrollbar-thumb:hover{background:rgba(120,120,128,.6);border:2px solid transparent;background-clip:content-box}
 ::-webkit-scrollbar-track{background:transparent}
+.mdwrap{max-width:1416px;padding:32px clamp(20px,4vw,48px) 120px;font-size:16px;line-height:1.75}
+.mdwrap>*:not(table){max-width:830px;margin-inline:auto}
+.mdwrap.full>*:not(table){max-width:none}
+.mdwrap h1{font-size:30px;border:0}.mdwrap h2{font-size:24px}
+.mdwrap table{font-size:15px;line-height:1.58;border-collapse:separate;border-spacing:0;overflow:hidden;border:1px solid var(--border);border-radius:8px}
+.mdwrap th,.mdwrap td{padding:10px 14px;border:0;vertical-align:top;border-right:1px solid var(--border2)}
+.mdwrap td{border-top:1px solid var(--border2)}
+.mdwrap tr:hover{background:var(--sel)}
+.codeblock .cb-h{background:color-mix(in srgb,var(--text) 4%,var(--code-bg));min-height:34px;font-size:13px}
+.codeblock pre{font:14px/1.6 ui-monospace,monospace}
+#rp-ai{display:none;flex:1;padding:16px;line-height:1.65;flex-direction:column;gap:14px}
+#rp-ai textarea{padding:10px;border:1px solid var(--border);border-radius:10px;color:var(--text);background:var(--win-bg)}
+.show-ai #rp-ai{display:flex}.show-ai #rp-md,.show-ai #rp-pdf{display:none!important}
 </style>
 </head>
 <body>
@@ -342,6 +355,8 @@ body{
       <span class="cdot" style="background:#ff8787" title="红"></span>
     </div>
     <div class="vdiv"></div>
+    <button class="tbtn" id="btnWide" title="切换全宽">Aa</button>
+    <button class="tbtn" id="btnAI" title="AI 助手">✧</button>
     <button class="tbtn" id="btnSplit" title="分栏对照（PDF + 笔记）">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
     </button>
@@ -541,6 +556,9 @@ out = llm.<span class="tok-f">generate</span>(prompts, SamplingParams(max_tokens
 
     <!-- 右侧面板 -->
     <aside class="rightpanel" id="rightpanel">
+      <div id="rp-ai"><strong>AI 助手</strong><p>这几种方案分别解决什么问题？</p>
+      <p>vLLM 将 KV Cache 分页管理。LMCache 可以将前缀缓存卸载到 CPU 或磁盘，以便后续复用。</p>
+      <a href="#h3">查看对比表 ↗</a><div class="spacer"></div><textarea rows="4" placeholder="询问当前文档…"></textarea></div>
       <!-- Markdown：大纲 -->
       <div id="rp-md" style="display:flex;flex-direction:column;flex:1;overflow:hidden">
         <div class="rp-h"><div class="seg"><button class="on">大纲</button><button id="seg-bl">引用</button></div></div>
@@ -618,6 +636,8 @@ $('#btnTheme').onclick=()=>{const h=document.documentElement;h.dataset.theme=h.d
 
 /* 侧栏开关 */
 $('#btnSide').onclick=()=>$('#sidebar').classList.toggle('hide');
+$('#btnWide').onclick=()=>$('#btnWide').classList.toggle('on',$('.mdwrap').classList.toggle('full'));
+$('#btnAI').onclick=()=>{ $('#rightpanel').classList.remove('hide'); $('#btnAI').classList.toggle('on',$('#rightpanel').classList.toggle('show-ai')); };
 $('#btnRight').onclick=()=>$('#rightpanel').classList.toggle('hide');
 
 /* 标签页与文档切换 */

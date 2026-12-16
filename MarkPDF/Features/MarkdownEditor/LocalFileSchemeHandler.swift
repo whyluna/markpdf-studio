@@ -6,7 +6,7 @@ import os
 /// WKWebView 沙盒无法直接读取工作区文件，内核把图片相对路径解析为
 /// `markpdf-file:///<绝对路径>`，由本处理器读盘供给。
 final class LocalFileSchemeHandler: NSObject, WKURLSchemeHandler {
-  static let scheme = "markpdf-file"
+  nonisolated static let scheme = "markpdf-file"
 
   /// 允许供给的根目录（工作区根 / 当前文档目录），惰性闭包随宿主取值。
   /// 路径围栏：不可信 md 里的 `![](/etc/hosts)`、`![](../../outside)` 不能经本协议
@@ -14,7 +14,7 @@ final class LocalFileSchemeHandler: NSObject, WKURLSchemeHandler {
   var allowedRoots: () -> [URL] = { [] }
 
   /// 路径是否在任一允许根之内（纯函数可单测）：标准化 + 符号链接归一后按路径组件边界判定
-  static func isAllowed(_ fileURL: URL, roots: [URL]) -> Bool {
+  nonisolated static func isAllowed(_ fileURL: URL, roots: [URL]) -> Bool {
     let path = resolvedPath(fileURL)
     return roots.contains { root in
       let rootPath = resolvedPath(root)
@@ -25,7 +25,7 @@ final class LocalFileSchemeHandler: NSObject, WKURLSchemeHandler {
   /// 符号链接归一的稳定口径：目标文件可能尚不存在（如仅被引用未落盘的图片），
   /// 新版 macOS 的 resolvingSymlinksInPath 对「存在的符号链接 + 不存在的尾段」
   /// 不再解析链接段（实测 darwin 25.6 回归）——退到最近的存在祖先解析后拼回尾巴
-  static func resolvedPath(_ fileURL: URL) -> String {
+  nonisolated static func resolvedPath(_ fileURL: URL) -> String {
     let standardized = fileURL.standardizedFileURL
     var current = standardized
     var tail: [String] = []

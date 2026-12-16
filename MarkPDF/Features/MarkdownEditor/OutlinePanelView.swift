@@ -18,14 +18,6 @@ struct OutlinePanelView: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      Text("大纲")
-        .font(.system(size: AppTypography.secondary))
-        .fontWeight(.semibold)
-        .foregroundStyle(.tertiary)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-      Divider()
       if items.isEmpty {
         Text("文档中没有标题")
           .font(.callout)

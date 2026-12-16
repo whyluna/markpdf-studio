@@ -681,6 +681,7 @@ final class AnnotationToolbarController: NSObject {
 
   private var commentCards: [CommentCardSlot] = []
   private var commentCardCancellable: AnyCancellable?
+  private var rollbackCancellable: AnyCancellable?
   /// 可见页签名（页索引序列）：变化时才重建卡片（翻页换内容；缩放/滚动只重摆）
   private var visiblePagesSignature = ""
   /// 本次重建做过旧数据迁移（藏图标/清点线）的页——重建后统一标脏重绘
@@ -717,6 +718,24 @@ final class AnnotationToolbarController: NSObject {
   /// 缩放/翻页/滚动/改帧 → 只重摆（setFrame + rootView 换尺寸参数）
   private func setupCommentCards() {
     guard let pdfView else { return }
+    rollbackCancellable = store.didRollback.sink { [weak self] rollback in
+      guard let self, let doc = self.pdfView?.document else { return }
+      let pages = rollback.pages.filter { $0.document === doc }
+      guard !pages.isEmpty else { return }
+      if self.hitAnnotations.contains(where: { rollback.affected.contains(ObjectIdentifier($0)) }) {
+        self.hideDelete()
+      }
+      if let marker = self.editingComment, rollback.affected.contains(ObjectIdentifier(marker)) {
+        let popover = self.commentPopover
+        self.editingComment = nil
+        self.commentDraft = nil
+        self.commentPopover = nil
+        popover?.close()
+        self.store.resumeDeferredWrites()
+      }
+      self.redraw(pages: Array(pages))
+      self.rebuildCommentCards()
+    }
     commentCardCancellable = store.$revision
       .receive(on: DispatchQueue.main)
       .sink { [weak self] _ in self?.rebuildCommentCards() }

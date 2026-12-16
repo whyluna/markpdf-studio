@@ -12,6 +12,7 @@ import SwiftUI
 /// 全程不变；此前让位间隙是布局子节点，逐帧增删改把横向 ScrollView 的内容高度
 /// 反复撑大（「标签栏变下拉框」+ 闪烁的根因），松手才执行重排并动画归位。
 struct TabBarView: View {
+  @EnvironmentObject private var session: WindowSession
   @ObservedObject var group: TabGroup
   @EnvironmentObject private var tabStore: TabStore
   @EnvironmentObject private var tabDragStore: TabDragStore
@@ -49,7 +50,7 @@ struct TabBarView: View {
                 tabStore.activeGroupID = group.id
               },
               onClose: {
-                group.close(tab)
+                session.close(tab, in: group)
               }
             )
             .id(tab.id)
@@ -375,8 +376,8 @@ private struct TabItemView: View {
           .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
-      .opacity(isHovered || isActive ? 1 : 0)
-      .allowsHitTesting(isHovered || isActive)
+      .opacity(isHovered ? 1 : 0)
+      .allowsHitTesting(isHovered)
       .onHover { hovering in
         isCloseHovered = hovering
         if hovering {
@@ -386,7 +387,7 @@ private struct TabItemView: View {
         }
       }
     }
-    .padding(.horizontal, 5)
+    .padding(.horizontal, 9)
     .padding(.vertical, 7)
     .background(
       TopRoundedRectangle(radius: 8)
@@ -395,7 +396,7 @@ private struct TabItemView: View {
     .overlay {
       if isActive {
         TopRoundedRectangle(radius: 8)
-          .stroke(Color.primary.opacity(0.12), lineWidth: 1)
+          .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
       }
     }
     .contentShape(Rectangle())

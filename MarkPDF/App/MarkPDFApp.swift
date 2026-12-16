@@ -49,6 +49,20 @@ final class MarkPDFAppDelegate: NSObject, NSApplicationDelegate {
     )
   }
 
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    guard let coordinator = Self.coordinator, !coordinator.sessions.isEmpty else { return .terminateNow }
+    Task { @MainActor in
+      for session in coordinator.sessions {
+        if !(await session.prepareMarkdownClose()) {
+          sender.reply(toApplicationShouldTerminate: false)
+          return
+        }
+      }
+      sender.reply(toApplicationShouldTerminate: true)
+    }
+    return .terminateLater
+  }
+
   func applicationDidFinishLaunching(_ notification: Notification) {
     launchedHidden = NSApp.isHidden
   }

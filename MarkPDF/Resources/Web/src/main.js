@@ -10,6 +10,12 @@ import { tags as t } from "@lezer/highlight";
 // KaTeX 样式：esbuild 自动拆出 dist/editor.css 并复制字体（FR-2.4，离线打包不用 CDN）
 import "katex/dist/katex.min.css";
 
+if (typeof __CODE_FONT_CSS__ === "string") {
+  const font = document.createElement("style");
+  font.textContent = __CODE_FONT_CSS__;
+  document.head.append(font);
+}
+
 // 自定义高亮：代码块 token 配色走 CSS 变量（随明暗主题切换）；
 // 显式取消 defaultHighlightStyle 给标题加的 underline
 const mdHighlight = HighlightStyle.define([
@@ -81,6 +87,7 @@ const codeLanguages = [
   // StreamLanguage 需显式包裹，否则解析该语言代码块时崩溃
   LanguageDescription.of({ name: "bash", alias: ["sh", "shell", "zsh"], support: new LanguageSupport(StreamLanguage.define(shell)) }),
   LanguageDescription.of({ name: "c", support: cpp() }),
+  LanguageDescription.of({ name: "cuda", alias: ["cu", "cuh"], support: cpp() }),
   LanguageDescription.of({ name: "cpp", alias: ["c++"], support: cpp() }),
   LanguageDescription.of({ name: "java", support: java() }),
   LanguageDescription.of({ name: "rust", alias: ["rs"], support: rust() }),
@@ -122,9 +129,13 @@ const codeLanguages = [
   LanguageDescription.of({ name: "d", alias: ["dlang"], support: legacy(d) }),
   LanguageDescription.of({ name: "xml", support: legacy(xml) }),
 ];
-import { wysiwyg } from "./wysiwyg.js";
+import { syncCodeTools } from "./blocks.js";
+import { wysiwyg, widgetHeightCache, measureDocumentBlocks } from "./wysiwyg.js";
 import * as Bridge from "./bridge.js";
+import { documentFeatures } from "./research.js";
+import { scanMath } from "./extended.js";
 import { docContext } from "./doccontext.js";
+docContext.codeLanguages = codeLanguages;
 import { buildExport } from "./exporthtml.js";
 import { matchCustomAnchor, matchHeadingLine } from "./extended.js";
 
@@ -243,12 +254,13 @@ const baseTheme = EditorView.theme({
   ".cm-scroller": { fontFamily: "var(--editor-font)", overflow: "auto" },
   ".cm-content": {
     // 版心宽度（P2-3）：走 CSS 变量，设置「版心」推送；回退值与 SettingsStore 默认一致
-    maxWidth: "var(--editor-content-width, 830px)",
+    width: "100%",
+    maxWidth: "calc(var(--editor-outer, 830px) + 2 * var(--gutter))",
     margin: "0 auto",
-    padding: "38px 52px 140px",
+    padding: "32px var(--gutter) 128px",
     // 字号/行高走 CSS 变量（FR-7.2 设置即时生效），回退值与 SettingsStore 默认一致
     fontSize: "var(--editor-font-size, 16px)",
-    lineHeight: "var(--editor-line-height, 1.8)",
+    lineHeight: "var(--editor-line-height, 1.75)",
     caretColor: "var(--accent)",
   },
   "&.cm-focused": { outline: "none" },
@@ -276,6 +288,9 @@ function baseExtensions() {
   ];
 }
 
+let session = null;
+let loading = false;
+const envelope = (p) => session ? { ...p, session } : p;
 const view = new EditorView({
   parent: document.getElementById("editor"),
   state: EditorState.create({
@@ -309,12 +324,27 @@ const view = new EditorView({
       focusConf.of([]),
       selTextField,
       EditorView.updateListener.of((u) => {
-        if (u.docChanged) scheduleContentNotify();
+        if (u.docChanged && !loading) {
+          // Native sessions receive edits before a tab can go away. Only outline
+          // parsing and the native disk write remain debounced.
+          if (session) Bridge.notify("editor.contentChanged", envelope({ text: u.state.doc.toString() }));
+          scheduleContentNotify();
+          scheduleBlockMeasurement(240);
+        }
         if (u.selectionSet || u.docChanged) scheduleCursorNotify();
       }),
     ],
   }),
 });
+
+// Invalidate once after a layout change, not on each scroll or resize frame.
+let blockTimer;
+function scheduleBlockMeasurement(delay = 0, reset = false) {
+  if (reset) widgetHeightCache.clear();
+  clearTimeout(blockTimer);
+  blockTimer = setTimeout(() => measureDocumentBlocks(view), delay);
+}
+window.addEventListener("resize", () => scheduleBlockMeasurement(120, true));
 
 /* ---------- 内容变更通知（防抖 300ms，native 侧据此落盘 FR-2.7） ---------- */
 
@@ -323,8 +353,8 @@ function scheduleContentNotify() {
   clearTimeout(notifyTimer);
   notifyTimer = setTimeout(() => {
     notifyTimer = null;
-    Bridge.notify("editor.contentChanged", { text: view.state.doc.toString() });
-    Bridge.notify("editor.outline", { items: collectOutline() });
+    if (!session) Bridge.notify("editor.contentChanged", { text: view.state.doc.toString() });
+    Bridge.notify("editor.outline", envelope({ items: collectOutline() }));
   }, 300);
 }
 
@@ -334,8 +364,8 @@ function flushPendingNotify() {
   if (notifyTimer == null) return;
   clearTimeout(notifyTimer);
   notifyTimer = null;
-  Bridge.notify("editor.contentChanged", { text: view.state.doc.toString() });
-  Bridge.notify("editor.outline", { items: collectOutline() });
+  if (!session) Bridge.notify("editor.contentChanged", { text: view.state.doc.toString() });
+  Bridge.notify("editor.outline", envelope({ items: collectOutline() }));
 }
 window.addEventListener("pagehide", flushPendingNotify);
 document.addEventListener("visibilitychange", () => {
@@ -351,7 +381,7 @@ function scheduleCursorNotify() {
   clearTimeout(cursorTimer);
   cursorTimer = setTimeout(() => {
     const line = view.state.doc.lineAt(view.state.selection.main.head).number;
-    Bridge.notify("editor.cursor", { line });
+    Bridge.notify("editor.cursor", envelope({ line }));
   }, cursorTimerDelay);
 }
 
@@ -380,20 +410,29 @@ function collectOutline(tree = syntaxTree(view.state)) {
 
 Bridge.onMessage("editor.setContent", (p) => {
   // 记录文档基准目录（md 文件所在目录），供图片相对路径解析（FR-2.3）
-  docContext.baseURL = p.baseURL ?? null;
+  flushPendingNotify();
+  clearTimeout(cursorTimer);
+  session = p.session ?? null;
+  scheduleBlockMeasurement(0, true);
+  docContext.baseURL = p.baseURL ? p.baseURL.replace(/\/?$/, "/") : null;
+  loading = true;
   // 换档替换全文不入撤销栈，且随后清空整个历史：
   // 否则 ⌘Z 会撤销「换档」本身 → 内核回退到上一文档 → 经 contentChanged + 自动保存写坏当前文件
   view.dispatch({
     changes: { from: 0, to: view.state.doc.length, insert: p.text ?? "" },
     annotations: Transaction.addToHistory.of(false),
   });
+  view.dispatch({ effects: historyConf.reconfigure([]) });
   view.dispatch({ effects: historyConf.reconfigure(history()) });
+  loading = false;
+  const tree = ensureSyntaxTree(view.state, view.state.doc.length, 120);
+  Bridge.notify("editor.outline", envelope({ items: collectOutline(tree ?? syntaxTree(view.state)) }));
   // FR-1.6：载入即恢复上次编辑位置（不抢焦点）
   if (typeof p.initialLine === "number") scrollToLine(p.initialLine, false);
 });
 
 Bridge.onMessage("editor.getContent", (_p, id) => {
-  Bridge.respond(id, { text: view.state.doc.toString() });
+  Bridge.respond(id, envelope({ text: view.state.doc.toString() }));
 });
 
 Bridge.onMessage("editor.setMode", (p) => {
@@ -402,6 +441,13 @@ Bridge.onMessage("editor.setMode", (p) => {
   // 阅读模式标记：挂 documentElement（CM 会重建 view.dom.className），供 CSS 区分
   // 交互形态——如图片光标在阅读模式为 zoom-in（点击放大），编辑模式保持默认
   document.documentElement.classList.toggle("cm-reading", mode === "reading");
+  document.documentElement.dataset.mode = mode;
+  scheduleBlockMeasurement(0, true);
+});
+
+document.fonts?.addEventListener("loadingdone", () => {
+  scheduleBlockMeasurement(0, true);
+  view.requestMeasure();
 });
 
 Bridge.onMessage("editor.setTheme", (p) => {
@@ -416,7 +462,18 @@ Bridge.onMessage("editor.setTypography", (p) => {
   // 段距（美化第二阶段）：块间空行行高系数
   if (typeof p.paraGap === "number") style.setProperty("--editor-para-gap", String(p.paraGap));
   // 版心宽度（P2-3）
-  if (typeof p.pageWidth === "number") style.setProperty("--editor-content-width", `${p.pageWidth}px`);
+  const layout = p.layout === "full" ? "full" : "fixed";
+  const fixed = Math.min(1600, Math.max(600, p.pageWidth || 830));
+  const measure = layout === "full" ? "100%" : fixed + "px";
+  style.setProperty("--editor-content-width", measure);
+  style.setProperty("--editor-outer", p.tableFullWidth ? "100%" : measure);
+  document.documentElement.classList.toggle("full-tables", !!p.tableFullWidth);
+  document.documentElement.dataset.layout = layout;
+  document.documentElement.classList.toggle("show-numbers", !!p.numbers);
+  document.documentElement.classList.toggle("no-wrap", p.wrap === false);
+  view.contentDOM.querySelectorAll(".code-panel").forEach(syncCodeTools);
+  scheduleBlockMeasurement(0, true);
+  view.requestMeasure();
   // fontCSS 为空串时移除变量，回退到样式表默认字体栈
   if (typeof p.fontCSS === "string") style.setProperty("--editor-font", p.fontCSS);
 });
@@ -442,7 +499,7 @@ Bridge.onMessage("editor.setFocusMode", (p) => {
 });
 
 Bridge.onMessage("editor.insertAtCursor", (p) => {
-  view.dispatch(view.state.replaceSelection(p.text ?? ""));
+  if (!view.state.readOnly) view.dispatch(view.state.replaceSelection(p.text ?? ""));
 });
 
 // AI 助手（FR-AI.2）：取当前选区（无选区应答 text=""）
@@ -454,7 +511,7 @@ Bridge.onMessage("editor.getSelection", (_p, id) => {
 // AI 助手（FR-AI.2）：替换选区。空选区显式拒绝（与 insertAtCursor 的
 // 「空选区=光标处插入」语义区分）；正常 dispatch 入撤销栈，⌘Z 可回
 Bridge.onMessage("editor.replaceSelection", (p, id) => {
-  if (view.state.selection.main.empty) {
+  if (view.state.readOnly || view.state.selection.main.empty) {
     Bridge.respond(id, { replaced: false });
     return;
   }
@@ -465,6 +522,7 @@ Bridge.onMessage("editor.replaceSelection", (p, id) => {
 // AI 写作提案应用（FR-AI.5）：整文单事务替换。与 setContent（换档，重置历史）不同，
 // 这里照常入撤销栈——⌘Z 一步回到应用前文本。基准文本由 native 侧以编辑器内存为准计算
 Bridge.onMessage("editor.applyEdits", (p, id) => {
+  if (view.state.readOnly) return Bridge.respond(id, { applied: false });
   view.dispatch({
     changes: { from: 0, to: view.state.doc.length, insert: p.text ?? "" },
     // 独立成撤销步：不与相邻的用户输入合并（否则应用前刚打完字的输入会被 ⌘Z 一起带走）
@@ -494,7 +552,7 @@ Bridge.onMessage("editor.exportHTML", (_p, id) => {
     theme: document.documentElement.dataset.theme === "dark" ? "dark" : "light",
   })
     .then(({ title, html }) => Bridge.respond(id, { title, html }))
-    .catch(() => Bridge.respond(id, { error: "export render failed" }));
+    .catch(error => Bridge.respond(id, { error: String(error.message) }));
 });
 
 // 大纲跳转（FR-2.6）：滚动到指定行并落光标
@@ -512,11 +570,20 @@ function scrollToLine(line, focus = true) {
 }
 Bridge.onMessage("editor.scrollToLine", (p) => scrollToLine(p.line));
 
+Bridge.onMessage("editor.scrollToFragment", (p) => scrollToFragment(p.fragment));
 function scrollToFragment(fragment) {
   const { state } = view;
   const tree = ensureSyntaxTree(state, state.doc.length, 100) ?? syntaxTree(state);
   const anchor = matchCustomAnchor(fragment, state.doc, tree);
   if (!anchor) {
+    const text = state.doc.toString();
+    const excluded = [];
+    tree.iterate({ enter(n) {
+      if (["FencedCode", "CodeBlock", "InlineCode", "Table"].includes(n.name)) excluded.push({from:n.from,to:n.to});
+    } });
+    const features = documentFeatures(text, excluded, scanMath(text, excluded));
+    const pos = features.labels.get(fragment)?.from ?? (fragment.startsWith("ref-") ? features.definitions.get(fragment.slice(4)) : null);
+    if (pos != null) return scrollToLine(state.doc.lineAt(pos).number);
     const headingLine = matchHeadingLine(fragment, collectOutline(tree));
     if (headingLine != null) scrollToLine(headingLine);
     return;
@@ -601,7 +668,7 @@ view.dom.addEventListener(
 view.dom.addEventListener(
   "mousedown",
   (e) => {
-    if (!e.metaKey) return;
+    if ((!e.metaKey && !view.state.readOnly) || e.button !== 0) return;
     const linkEl = e.target.closest(".cm-link");
     if (!linkEl) return;
     // 表格是整体替换 widget，内部每个链接的 posAtDOM 相同；URL 由 TableWidget 片段直接携带
@@ -644,10 +711,11 @@ function insertImageLink(path) {
 }
 
 function handleImageFile(file) {
-  if (!file) return;
+  if (!file || view.state.readOnly) return;
+  const origin = session;
   sendImageToNative(file)
     .then((p) => {
-      if (p && p.path) insertImageLink(p.path);
+      if (origin === session && !view.state.readOnly && p?.path) insertImageLink(p.path);
       // 失败（{error}）时 native 已弹提示，此处静默
     })
     // 桥协议暂无错误上报通道（MessageType 无 editor.error）：3s 超时 / FileReader 失败
@@ -677,6 +745,7 @@ view.dom.addEventListener(
     if (!files.length) return;
     e.preventDefault();
     e.stopPropagation();
+    if (view.state.readOnly) return;
     const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
     if (pos != null) view.dispatch({ selection: { anchor: pos } });
     files.forEach(handleImageFile);

@@ -96,7 +96,7 @@ final class WebBridge: NSObject {
       callback(.failure(BridgeError.timeout(type.rawValue)))
     }
     pendingTimeouts[id] = timeout
-    DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: timeout)
+    DispatchQueue.main.asyncAfter(deadline: .now() + (type == .exportHTML ? 30 : 3), execute: timeout)
 
     send(["id": id, "type": type.rawValue, "payload": payload])
   }

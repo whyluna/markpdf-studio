@@ -2,8 +2,67 @@ import Foundation
 import os
 
 /// 编辑器状态对象（开发规范 §3.2：macOS 13 兼容，采用 ObservableObject）。
-/// 当前为单文档实现；标签页/多文档接入后按文档拆分。
+/// 每个 Markdown 标签独立持有，文档身份与保存路径分离。
 final class EditorStore: ObservableObject {
+  let documentKey = UUID().uuidString
+  @Published private(set) var loadGeneration = 0
+  @Published private(set) var isLoading = false
+  var readLiveText: ((@escaping (String?) -> Void) -> Void)?
+  @Published var pendingFragment: String?
+  private var lineEnding = "\n"
+  private var saveRevision = 0
+  private var writing = false
+  private var disk = DiskBaseline(EditorStore.welcomeDocument)
+  /// Only accessed on writeQueue. Consecutive writes can complete before the main queue drains.
+  private final class DiskBaseline {
+    var value: String
+    init(_ value: String) { self.value = value }
+  }
+
+  func initializeBlankDraft() {
+    lastPersistedText = ""
+    text = ""
+    stats = TextStatistics.of("")
+  }
+
+  func refreshFromKernel() async -> Bool {
+    guard let readLiveText else { return !isLoading }
+    let generation = loadGeneration
+    let before = text
+    let fetched = await withCheckedContinuation { continuation in
+      readLiveText { continuation.resume(returning: $0) }
+    }
+    guard generation == loadGeneration, let fetched else { return false }
+    if before == text && fetched != text { contentDidChange(fetched) }
+    return true
+  }
+
+  func adoptSavedFile(_ url: URL) throws {
+    let snapshot = text
+    try Self.writeQueue.sync {
+      try snapshot.replacingOccurrences(of: "\n", with: lineEnding).write(to: url, atomically: true, encoding: .utf8)
+    }
+    saveRevision += 1
+    writing = false
+    disk = DiskBaseline(snapshot)
+    currentFileURL = url
+    trashedFileURL = nil
+    hasUnsavedChanges = false
+    lastPersistedText = snapshot
+    hasReportedSaveFailure = false
+    lastError = nil
+    loadGeneration += 1
+  }
+
+  func replaceFromHost(_ source: String) {
+    contentDidChange(source)
+    loadGeneration += 1
+  }
+
+  static func normalized(_ source: String) -> String {
+    source.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+  }
+
   /// 当前文档文本（内核变更实时同步到这里）
   @Published var text: String = EditorStore.welcomeDocument {
     didSet { scheduleStatsRefresh() }
@@ -153,13 +212,19 @@ final class EditorStore: ObservableObject {
     loadToken += 1
     let token = loadToken
     inflightLoadURL = url
+    isLoading = true
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       let result = Result { try String(contentsOf: url, encoding: .utf8) }
       DispatchQueue.main.async { [weak self] in
         guard let self, token == self.loadToken else { return }
         self.inflightLoadURL = nil
+        self.isLoading = false
         switch result {
-        case .success(let content):
+        case .success(let raw):
+          let content = Self.normalized(raw)
+          self.lineEnding = raw.contains("\r\n") ? "\r\n" : (raw.contains("\r") ? "\r" : "\n")
+          self.disk = DiskBaseline(content)
+          self.loadGeneration += 1
           self.currentFileURL = url
           self.trashedFileURL = nil
           self.lastPersistedText = content
@@ -233,12 +298,17 @@ final class EditorStore: ObservableObject {
     pendingSave?.cancel()
     pendingSave = nil
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      guard let disk = try? String(contentsOf: newURL, encoding: .utf8) else { return }
+      guard let raw = try? String(contentsOf: newURL, encoding: .utf8) else { return }
+      let disk = Self.normalized(raw)
       DispatchQueue.main.async { [weak self] in
         // 重读落地前状态可能已被后续操作（再次移动/切换文件/新改动落盘）改写，逐项校验
-        guard let self, token == self.loadToken, self.currentFileURL == newURL,
-          disk != self.lastPersistedText
-        else { return }
+        guard let self, token == self.loadToken, self.currentFileURL == newURL else { return }
+        if disk == self.lastPersistedText {
+          if self.hasUnsavedChanges { self.scheduleAutosave() }
+          return
+        }
+        self.disk = DiskBaseline(disk)
+        self.loadGeneration += 1
         self.pendingSave?.cancel()
         self.pendingSave = nil
         if self.hasUnsavedChanges {
@@ -268,6 +338,7 @@ final class EditorStore: ObservableObject {
     // 作废在途加载（若有），避免加载完成后把已入废纸篓的文件重新认作当前文件
     loadToken += 1
     inflightLoadURL = nil
+    isLoading = false
     currentFileURL = nil
     trashedFileURL = url
     pendingSave?.cancel()
@@ -279,7 +350,7 @@ final class EditorStore: ObservableObject {
   func contentDidChange(_ newText: String) {
     text = newText
     // setContent 回显（与磁盘一致）不算改动
-    guard newText != lastPersistedText else {
+    guard writing || newText != lastPersistedText else {
       pendingSave?.cancel()
       pendingSave = nil
       hasUnsavedChanges = false
@@ -291,11 +362,12 @@ final class EditorStore: ObservableObject {
 
   /// 立即写入挂起的改动（切换文件 / ⌘S / 应用退出前调用）。
   /// 屏障等待写盘队列排空：返回时改动确已落盘（退出/关标签兜底语义与同步写盘一致）
-  func flushPendingSave() {
+  @discardableResult
+  func flushPendingSave() -> Bool {
     pendingSave?.cancel()
     pendingSave = nil
-    saveNowIfNeeded()
-    EditorStore.writeQueue.sync {}
+    saveNowIfNeeded(blocking: true)
+    return !hasUnsavedChanges
   }
 
   // MARK: - 自动保存（FR-2.7）
@@ -310,44 +382,57 @@ final class EditorStore: ObservableObject {
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.autosaveDelay, execute: item)
   }
 
-  /// 原子写盘（String.write atomically：先写临时文件再替换，避免异常中断产生半截文件）。
-  /// 取 text 快照后在后台串行队列写盘（主线程不做同步 IO）；
-  /// hasUnsavedChanges / lastPersistedText 统一在主线程写盘完成回调里收口，保持既有语义：
-  /// 写盘成功才推进 lastPersistedText；写盘期间的新改动保持未保存标记，由下一次调度再写；
-  /// 写失败仍走 lastError 提示路径（持续失败只提示一次）。
-  private func saveNowIfNeeded() {
+  /// Compare against the last successful write, including saves whose UI callback is pending.
+  private func saveNowIfNeeded(blocking: Bool = false) {
     guard hasUnsavedChanges, let url = currentFileURL else { return }
     let snapshot = text
-    EditorStore.writeQueue.async { [weak self] in
-      // 落盘前目标已在磁盘上消失（废纸篓/外部改名移动/撤销新建）：
-      // 绝不在原路径复活文件——按废纸篓语义转草稿态，内容保留在编辑器
-      guard FileManager.default.fileExists(atPath: url.path) else {
-        DispatchQueue.main.async { [weak self] in
-          self?.fileWasTrashed(url)
-        }
-        return
-      }
+    let baseline = disk
+    let ending = lineEnding
+    saveRevision += 1
+    let revision = saveRevision
+    writing = true
+    enum Outcome { case saved, missing, failed(String) }
+    let write: () -> Outcome = {
+      guard FileManager.default.fileExists(atPath: url.path) else { return .missing }
       do {
-        try snapshot.write(to: url, atomically: true, encoding: .utf8)
-      } catch {
-        DispatchQueue.main.async { [weak self] in
-          guard let self, self.currentFileURL == url else { return }
-          Logger.editor.error("自动保存失败 \(url.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
-          // 持续失败只提示一次（内容每变一次就重试一次），避免击键级弹窗轰炸
-          if !self.hasReportedSaveFailure {
-            self.hasReportedSaveFailure = true
-            self.lastError = String(localized: "自动保存失败「\(url.lastPathComponent)」：\(error.localizedDescription)")
-          }
+        let current = Self.normalized(try String(contentsOf: url, encoding: .utf8))
+        guard current == baseline.value || current == snapshot else {
+          return .failed(String(localized: "文件已被其他程序修改。已保留编辑内容，请另存副本或检查磁盘版本。"))
         }
-        return
-      }
-      DispatchQueue.main.async { [weak self] in
-        guard let self, self.currentFileURL == url else { return }
+        if current != snapshot {
+          try snapshot.replacingOccurrences(of: "\n", with: ending)
+            .write(to: url, atomically: true, encoding: .utf8)
+        }
+        baseline.value = snapshot
+        return .saved
+      } catch { return .failed(error.localizedDescription) }
+    }
+    let finish: (Outcome) -> Void = { [weak self] outcome in
+      guard let self, self.saveRevision == revision, self.currentFileURL == url else { return }
+      self.writing = false
+      switch outcome {
+      case .saved:
         self.lastPersistedText = snapshot
-        // 写盘期间又有新改动：保持未保存标记，等待下一次调度
         self.hasUnsavedChanges = self.text != snapshot
         self.hasReportedSaveFailure = false
-        Logger.editor.debug("自动保存: \(url.lastPathComponent, privacy: .public)")
+        if self.hasUnsavedChanges { self.scheduleAutosave() }
+      case .missing:
+        self.fileWasTrashed(url)
+        self.hasUnsavedChanges = true
+      case .failed(let reason):
+        self.hasUnsavedChanges = true
+        if !self.hasReportedSaveFailure {
+          self.hasReportedSaveFailure = true
+          self.lastError = String(localized: "自动保存失败「\(url.lastPathComponent)」：\(reason)")
+        }
+      }
+    }
+    if blocking {
+      finish(Self.writeQueue.sync(execute: write))
+    } else {
+      Self.writeQueue.async {
+        let result = write()
+        DispatchQueue.main.async { finish(result) }
       }
     }
   }

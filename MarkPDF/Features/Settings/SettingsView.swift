@@ -53,43 +53,7 @@ struct SettingsView: View {
         }
       }
       Section("编辑器") {
-        Picker("编辑器字体", selection: $settings.editorFont) {
-          ForEach(SettingsStore.EditorFont.allCases) { font in
-            Text(font.title).tag(font)
-          }
-        }
-        HStack {
-          Text("字号")
-          Slider(value: $settings.editorFontSize, in: 13...20, step: 0.5)
-          Text("\(settings.editorFontSize, specifier: "%.1f")")
-            .monospacedDigit()
-            .lineLimit(1)
-            .frame(width: 44, alignment: .trailing)
-        }
-        HStack {
-          Text("行高")
-          Slider(value: $settings.editorLineHeight, in: 1.4...2.2, step: 0.1)
-          Text("\(settings.editorLineHeight, specifier: "%.1f")")
-            .monospacedDigit()
-            .lineLimit(1)
-            .frame(width: 44, alignment: .trailing)
-        }
-        HStack {
-          Text("段距")
-          Slider(value: $settings.editorParaGap, in: 0.5...2.0, step: 0.1)
-          Text("\(settings.editorParaGap, specifier: "%.1f")")
-            .monospacedDigit()
-            .lineLimit(1)
-            .frame(width: 44, alignment: .trailing)
-        }
-        HStack {
-          Text("版心")
-          Slider(value: $settings.editorPageWidth, in: 600...1200, step: 10)
-          Text("\(Int(settings.editorPageWidth))")
-            .monospacedDigit()
-            .lineLimit(1)
-            .frame(width: 44, alignment: .trailing)
-        }
+        TypographyControls()
       }
       Section("阅读") {
         Picker("PDF 默认视图", selection: $settings.pdfViewMode) {
@@ -133,4 +97,77 @@ struct SettingsView: View {
     .environmentObject(AISettingsStore())
     .environmentObject(AIKeyStore())
     .environmentObject(DefaultHandlerService())
+}
+
+struct TypographyControls: View {
+  @EnvironmentObject private var settings: SettingsStore
+  var body: some View {
+    Picker("页面宽度", selection: $settings.editorLayout) {
+      ForEach(SettingsStore.Layout.allCases) { layout in
+        Text(layout.title).tag(layout)
+      }
+    }
+    .pickerStyle(.segmented)
+    .labelsHidden()
+    if settings.editorLayout == .fixed {
+      HStack {
+        Text("版心")
+        Slider(value: $settings.editorPageWidth, in: 600...1600, step: 10)
+        Text("\(Int(settings.editorPageWidth))").monospacedDigit().frame(width: 44, alignment: .trailing)
+      }
+    }
+    Picker("编辑器字体", selection: $settings.editorFont) {
+      ForEach(SettingsStore.EditorFont.allCases) { font in
+        Text(font.title).tag(font)
+      }
+    }
+    HStack {
+      Text("字号")
+      Slider(value: $settings.editorFontSize, in: 13...20, step: 0.5)
+      Text("\(settings.editorFontSize, specifier: "%.1f")")
+        .monospacedDigit()
+        .lineLimit(1)
+        .frame(width: 44, alignment: .trailing)
+    }
+    HStack {
+      Text("行高")
+      Slider(value: $settings.editorLineHeight, in: 1.4...2.2, step: 0.05)
+      Text("\(settings.editorLineHeight, specifier: "%.2f")")
+        .monospacedDigit()
+        .lineLimit(1)
+        .frame(width: 44, alignment: .trailing)
+    }
+    HStack {
+      Text("段距")
+      Slider(value: $settings.editorParaGap, in: 0.5...2.0, step: 0.1)
+      Text("\(settings.editorParaGap, specifier: "%.1f")")
+        .monospacedDigit()
+        .lineLimit(1)
+        .frame(width: 44, alignment: .trailing)
+    }
+
+    if settings.editorLayout != .full {
+      Toggle("表格全宽", isOn: $settings.tableFullWidth)
+        .help("关闭时表格与正文对齐，超宽内容在表格内横向滚动")
+    }
+    Toggle("代码行号", isOn: $settings.codeLineNumbers)
+    Toggle("代码自动换行", isOn: $settings.codeWrap)
+    Button("恢复默认排版") { settings.resetTypography() }
+  }
+}
+
+struct TypographyButton: View {
+  @State private var showing = false
+  var body: some View {
+    Button { showing.toggle() } label: { Image(systemName: "textformat.size") }
+      .help("排版与页面宽度")
+      .popover(isPresented: $showing, arrowEdge: .bottom) {
+        VStack(alignment: .leading, spacing: 14) {
+          Text("排版").font(.headline)
+          TypographyControls()
+        }
+        .padding(18)
+        .frame(width: 320)
+      }
+  }
 }

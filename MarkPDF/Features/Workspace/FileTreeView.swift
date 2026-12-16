@@ -113,7 +113,13 @@ struct FileTreeView: View {
       if naming?.node == node {
         namingField
       } else {
-        Label(node.name, systemImage: node.iconName)
+        Label {
+          Text(node.name)
+        } icon: {
+          Image(systemName: node.iconName)
+            .foregroundStyle(node.isFolder || store.selection == node ? Color.accentColor : .secondary)
+            .frame(width: 16)
+        }
           .font(.system(size: AppTypography.primary))
           .lineLimit(1)
           .truncationMode(.middle)
@@ -122,7 +128,7 @@ struct FileTreeView: View {
     }
     .padding(.leading, 8 + CGFloat(depth) * 14)
     .padding(.trailing, 8)
-    .padding(.vertical, 4.5)
+    .padding(.vertical, 5.5)
     .frame(maxWidth: .infinity, alignment: .leading)
     .foregroundStyle(store.selection == node ? Color.accentColor : .primary)
     .background(
@@ -224,7 +230,7 @@ struct FileTreeView: View {
         }
         .padding(.leading, 8)
         .padding(.trailing, 8)
-        .padding(.vertical, 4.5)
+        .padding(.vertical, 5.5)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .onTapGesture {

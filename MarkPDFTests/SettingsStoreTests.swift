@@ -29,6 +29,33 @@ final class SettingsStoreTests: XCTestCase {
   }
 
   @MainActor
+  func testRemovedAdaptiveLayoutKeepsTheUsersPageWidth() {
+    defaults.set("adaptive", forKey: "settings.editorLayout")
+    defaults.set(950.0, forKey: "settings.editorPageWidth")
+    let store = SettingsStore(defaults: defaults)
+    XCTAssertEqual(SettingsStore.Layout.allCases, [.fixed, .full])
+    XCTAssertEqual(store.editorLayout, .fixed)
+    XCTAssertEqual(defaults.string(forKey: "settings.editorLayout"), "fixed")
+    XCTAssertEqual(store.editorPageWidth, 950)
+    store.editorLayout = .full
+    XCTAssertEqual(SettingsStore(defaults: defaults).editorLayout, .full)
+    store.resetTypography()
+    XCTAssertEqual(store.editorLayout, .fixed)
+  }
+
+  @MainActor
+  func testTableWidthIsIndependentAndPersistsUntilTypographyReset() {
+    let store = SettingsStore(defaults: defaults)
+    XCTAssertFalse(store.tableFullWidth)
+    store.tableFullWidth = true
+    let reopened = SettingsStore(defaults: defaults)
+    XCTAssertTrue(reopened.tableFullWidth)
+    XCTAssertEqual(reopened.editorPageWidth, store.editorPageWidth)
+    reopened.resetTypography()
+    XCTAssertFalse(SettingsStore(defaults: defaults).tableFullWidth)
+  }
+
+  @MainActor
   func testPersistAcrossInstances() {
     let store = SettingsStore(defaults: defaults)
     store.editorFont = .serif

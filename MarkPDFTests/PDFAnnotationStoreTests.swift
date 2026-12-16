@@ -77,6 +77,125 @@ final class PDFAnnotationStoreTests: XCTestCase {
     return doc
   }
 
+  func testRejectedCommentRollsBackAllLinesAndRefreshesOverlayAndList() throws {
+    let (dir, url, doc) = try makePDFFixture()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let page = try XCTUnwrap(doc.page(at: 0))
+    let existing = makeHighlight()
+    page.addAnnotation(existing)
+    let store = makeStore()
+    store.attach(document: doc, url: url)
+    let id = UUID().uuidString
+    let marker = PDFAnnotation(bounds: existing.bounds, forType: .text, withProperties: nil)
+    let parts = [marker, makeHighlight(), makeHighlight()]
+    var redraw: PDFAnnotationStore.Rollback?
+    let subscription = store.didRollback.sink { redraw = $0 }
+    defer { subscription.cancel() }
+    for part in parts {
+      part.userName = id
+      store.add(part, to: page)
+    }
+    store.update(marker) { $0.contents = "draft" }
+    XCTAssertEqual(store.annotationItems().count, 2)
+    try FileManager.default.removeItem(at: url)
+    store.flushPendingWrites(blocking: true)
+    XCTAssertEqual(redraw?.pages, [page])
+    XCTAssertEqual(redraw?.affected, Set(parts.map(ObjectIdentifier.init)))
+    XCTAssertEqual(page.annotations, [existing])
+    XCTAssertEqual(store.annotationItemsSnapshot.count, 1)
+    XCTAssertFalse(store.hasUnsavedChanges)
+    XCTAssertNotNil(store.lastError)
+    store.lastError = nil
+    store.flushPendingWrites(blocking: true)
+    XCTAssertNil(store.lastError)
+  }
+
+  func testRejectedUpdateAndDeletionRestoreSavedValuesAndObjectIdentity() throws {
+    let (dir, url, doc) = try makePDFFixture()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let page = try XCTUnwrap(doc.page(at: 0))
+    let store = makeStore()
+    store.attach(document: doc, url: url)
+    let existing = makeHighlight()
+    existing.contents = "original"
+    existing.color = .blue
+    store.add(existing, to: page)
+    store.flushPendingWrites(blocking: true)
+    XCTAssertNil(store.lastError)
+    store.update(existing) { $0.contents = "renamed" }
+    store.update(existing) { $0.color = .green }
+    store.remove(existing, from: page)
+    try FileManager.default.removeItem(at: url)
+    store.flushPendingWrites(blocking: true)
+    XCTAssertTrue(page.annotations.first === existing)
+    XCTAssertEqual(existing.color, .blue)
+    XCTAssertEqual(existing.contents, "original")
+    XCTAssertEqual(store.annotationItemsSnapshot.first?.name, "original")
+  }
+
+  func testLateFailureRollsBackOriginalPaneOnly() async throws {
+    let (dir, url, doc) = try makePDFFixture()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let other = makePDFDocument()
+    let otherURL = dir.appendingPathComponent("other.pdf")
+    XCTAssertTrue(other.write(to: otherURL))
+    let store = makeStore()
+    store.attach(document: doc, url: url)
+    let first = try XCTUnwrap(doc.page(at: 0))
+    let second = try XCTUnwrap(other.page(at: 0))
+    try FileManager.default.removeItem(at: url)
+    store.add(makeHighlight(), to: first)
+    store.attach(document: other, url: otherURL)
+    let valid = makeHighlight()
+    store.add(valid, to: second)
+    for _ in 0..<100 where store.lastError == nil { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertNotNil(store.lastError)
+    XCTAssertTrue(first.annotations.isEmpty)
+    XCTAssertTrue(second.annotations.first === valid)
+    XCTAssertTrue(store.hasUnsavedChanges)
+    store.flushPendingWrites(blocking: true)
+    XCTAssertEqual(PDFDocument(url: otherURL)?.page(at: 0)?.annotations.count, 1)
+  }
+
+  func testFailureWhileAnotherEditIsPendingKeepsTheUnrelatedEdit() async throws {
+    let (dir, url, doc) = try makePDFFixture()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let page = try XCTUnwrap(doc.page(at: 0))
+    let store = makeStore()
+    store.attach(document: doc, url: url)
+    try FileManager.default.removeItem(at: url)
+    store.add(makeHighlight(), to: page)
+    store.flushPendingWrites()
+    let later = makeHighlight()
+    store.add(later, to: page)
+    for _ in 0..<100 where store.lastError == nil { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertNotNil(store.lastError)
+    XCTAssertEqual(page.annotations, [later])
+    XCTAssertTrue(store.hasUnsavedChanges)
+    XCTAssertTrue(makePDFDocument().write(to: url))
+    store.flushPendingWrites(blocking: true)
+    XCTAssertEqual(PDFDocument(url: url)?.page(at: 0)?.annotations.count, 1)
+  }
+
+  func testSnapshotFailureRestoresOriginalsWithoutCallingCommit() throws {
+    struct FailingWriter: AnnotationWriter {
+      func snapshot(document: PDFDocument) throws -> [SidecarAnnotationStorage.Entry] {
+        throw AnnotationWriteError.writeFailed
+      }
+      func commit(_ entries: [SidecarAnnotationStorage.Entry], to url: URL) throws { XCTFail() }
+    }
+    let (dir, url, doc) = try makePDFFixture()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let store = PDFAnnotationStore(writer: FailingWriter(), defaults: defaults)
+    let page = try XCTUnwrap(doc.page(at: 0))
+    store.attach(document: doc, url: url)
+    store.add(makeHighlight(), to: page)
+    store.flushPendingWrites()
+    XCTAssertTrue(page.annotations.isEmpty)
+    XCTAssertNotNil(store.lastError)
+    XCTAssertFalse(store.hasUnsavedChanges)
+  }
+
   /// 写回失败必须经 lastError 上报；持续失败只提示一次，写回恢复后复位
   func testWriteBackFailureReportsOnceAndRecovers() throws {
     let dir = FileManager.default.temporaryDirectory

@@ -21,12 +21,13 @@ final class TabStore: ObservableObject {
     groups = [group]
     activeGroupID = group.id
     wireGroup(group)
-    group.openDraft()
+    group.openDraft(blank: false)
   }
 
   /// 组回调接线：结构变化与光标上报转发到 Store 级闭包
   private func wireGroup(_ group: TabGroup) {
     group.onStructureChange = { [weak self] in
+      self?.objectWillChange.send()
       self?.onStructureChange?()
     }
     group.onEditorCursorLine = { [weak self] url, line in
@@ -209,7 +210,7 @@ final class TabStore: ObservableObject {
       let group = makeGroup()
       groups = [group]
       activeGroupID = group.id
-      group.openDraft()
+      group.openDraft(blank: false)
       return
     }
     groups = nonEmpty

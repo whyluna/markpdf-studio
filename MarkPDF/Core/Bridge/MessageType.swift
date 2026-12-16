@@ -9,6 +9,7 @@ enum BridgeMessageType: String {
   case setMode = "editor.setMode"
   case setTheme = "editor.setTheme"
   case insertAtCursor = "editor.insertAtCursor"
+  case scrollToFragment = "editor.scrollToFragment"
   case scrollToLine = "editor.scrollToLine"
   /// mermaid 懒加载脚本供给地址（P1-4：file:// 动态 script 被拦，走 markpdf-file:// 协议）
   case setMermaidURL = "editor.setMermaidURL"
@@ -37,5 +38,6 @@ enum BridgeMessageType: String {
   /// 粘贴/拖拽图片存盘请求（FR-2.5；带 id 请求-响应，应答 {path} 或 {error}）
   case saveImage = "editor.saveImage"
   /// 导出 HTML 请求（FR-2.9；带 id 请求-响应，应答 {title, html}）
+  case exportImage = "editor.exportImage"
   case exportHTML = "editor.exportHTML"
 }

@@ -9,8 +9,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "1.0.7"
-    CURRENT_PROJECT_VERSION: "105"
+    MARKETING_VERSION: "1.0.8"
+    CURRENT_PROJECT_VERSION: "106"
     SWIFT_STRICT_CONCURRENCY: minimal
     # 编译时把 SwiftUI 字面量与 String(localized:) 自动收编进 Localizable.xcstrings
     SWIFT_EMIT_LOC_STRINGS: YES
@@ -40,7 +40,7 @@ targets:
         buildPhase: resources
         type: folder
     preBuildScripts:
-      # 内核产物缺失时自动构建（npm 需位于 /opt/homebrew/bin 或 /usr/local/bin；兼容 nvm）
+      # 内核或依赖变化时自动构建（npm 需位于 /opt/homebrew/bin 或 /usr/local/bin；兼容 nvm）
       - name: Build Web Editor Core
         script: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -50,16 +50,21 @@ targets:
             . "$NVM_DIR/nvm.sh" >/dev/null 2>&1 || true
           fi
           WEB_DIR="${SRCROOT}/MarkPDF/Resources/Web"
-          if [ ! -f "${WEB_DIR}/dist/editor.js" ]; then
-            echo "Web 内核未构建，执行 npm ci && npm run build"
-            cd "${WEB_DIR}" && npm ci && npm run build
+          set -e
+          cd "$WEB_DIR"
+          if [ ! -x node_modules/.bin/esbuild ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then
+            npm ci
           fi
-        # 声明输出：内核已构建时 Xcode 跳过此脚本（消除 every build 警告）
-        outputFiles:
-          - "$(SRCROOT)/MarkPDF/Resources/Web/dist/editor.js"
+          if [ ! -f dist/JetBrainsMono.woff2 ] || [ ! -f dist/JetBrainsMono-OFL.txt ] || [ ! -f dist/print.js ] || [ ! -f dist/editor.js ] || [ ! -f dist/editor.css ] || [ ! -f dist/mermaid-render.js ] ||
+             [ build.mjs -nt dist/editor.js ] || [ package-lock.json -nt dist/editor.js ] ||
+             [ -n "$(find src -type f -newer dist/editor.js -print -quit)" ]; then
+            npm run build
+          fi
+        basedOnDependencyAnalysis: false
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.whyluna.markpdf
+        MARKPDF_BUNDLE_ID: com.whyluna.markpdf
+        PRODUCT_BUNDLE_IDENTIFIER: "$(MARKPDF_BUNDLE_ID)"
         CODE_SIGN_ENTITLEMENTS: MarkPDF/MarkPDF.entitlements
         # 手动 Info.plist（声明 PDF/Markdown 文档类型，Finder 打开入口的前提）
         INFOPLIST_FILE: MarkPDF/Info.plist

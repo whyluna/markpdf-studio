@@ -136,8 +136,8 @@ struct ContentView: View {
     context.showCommandPalette = { workspaceStore.isCommandPalettePresented = true }
     context.showQuickOpen = { workspaceStore.isQuickOpenPresented = true }
     context.showFullTextSearch = { workspaceStore.isFullTextSearchPresented = true }
-    context.toggleAIAssistant = { workspaceStore.isAIAssistantPresented.toggle() }
-    context.save = { tabStore.activeEditorStore?.flushPendingSave() }
+    context.toggleAIAssistant = { session.toggleAssistant() }
+    context.save = { session.saveActiveMarkdown() }
     context.exportPDF = { exportMarkdown(.pdf) }
     context.exportHTML = { exportMarkdown(.html) }
     context.exportAnnotations = { exportAnnotations() }
@@ -190,23 +190,11 @@ struct ContentView: View {
   var body: some View {
     if panels.isFileSidebarPresented {
       FileTreeView()
-        // 主色压白 + 可调透度：titlebar 材质(behindWindow)提供桌面透映，
-        // 白色叠加层把主色拉回白、opacity 即透度旋钮（0.82 = 82% 白 +
-        // 18% 桌面，用户反馈「微微透出」；改这一个数即可调）
-        .background(
-          ZStack {
-            SidebarMaterialBackground()
-              .ignoresSafeArea(edges: .top)
-            Color.white.opacity(0.82)
-          }
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .shadow(color: .black.opacity(0.14), radius: 3, y: 1)
+        .background(SidebarMaterialBackground().ignoresSafeArea(edges: .top))
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.5))
         .frame(width: panels.fileSidebarWidth)
         .frame(maxHeight: .infinity)
-        .padding(.leading, 8)
-        .padding(.trailing, 10)
-        .padding(.bottom, 8)
+        .overlay(alignment: .trailing) { Divider() }
         .overlay(alignment: .trailing) {
           // 拖拽区覆盖面板右缘 ±6pt（落在右侧 10pt 外衬内）
           PanelDragStrip(
@@ -276,13 +264,72 @@ private struct DetailPanelContent: View, Equatable {
   @EnvironmentObject private var workspaceStore: WorkspaceStore
   @EnvironmentObject private var tabStore: TabStore
 
+  @State private var assistantLoaded = false
+  @State private var pdfSegment = PDFSidebarView.Segment.bookmarks
   static func == (_ lhs: Self, _ rhs: Self) -> Bool { true }
 
   var body: some View {
-    if workspaceStore.isAIAssistantPresented {
-      AIAssistantPanelView()
-    } else if let tab = tabStore.activeGroup.activeTab, tab.kind == .pdf, let url = tab.url {
-      PDFSidebarView(url: url)
+    let ai = workspaceStore.isAIAssistantPresented
+    VStack(spacing: 0) {
+      HStack(spacing: 12) {
+        panelTab("目录", assistant: false)
+        panelTab("AI 助手", assistant: true)
+        Spacer(minLength: 0)
+        if ai {
+          AssistantHeaderActions()
+        } else if tabStore.activeGroup.activeTab?.kind == .pdf {
+          PDFSidebarPicker(segment: $pdfSegment)
+        } else if let store = tabStore.activeEditorStore {
+          OutlineCount(store: store)
+        }
+      }
+      .padding(.horizontal, 12)
+      .frame(height: 36)
+      Divider()
+      ZStack {
+        documentTools.opacity(ai ? 0 : 1).allowsHitTesting(!ai).accessibilityHidden(ai)
+        if assistantLoaded || ai {
+          AIAssistantPanelView()
+            .opacity(ai ? 1 : 0).allowsHitTesting(ai).accessibilityHidden(!ai)
+            .onAppear { assistantLoaded = true }
+        }
+      }
+    }
+  }
+
+  private func panelTab(_ title: LocalizedStringKey, assistant: Bool) -> some View {
+    let selected = workspaceStore.isAIAssistantPresented == assistant
+    return Button {
+      workspaceStore.isAIAssistantPresented = assistant
+    } label: {
+      Text(title)
+        .font(.system(size: 13, weight: selected ? .semibold : .medium))
+        .foregroundStyle(selected ? Color.primary : Color.secondary)
+        .fixedSize()
+        .padding(.horizontal, 2)
+        .frame(height: 36)
+        .contentShape(Rectangle())
+        .overlay(alignment: .bottom) {
+          if selected { Capsule().fill(Color.accentColor).frame(height: 2) }
+        }
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+
+  private struct OutlineCount: View {
+    @ObservedObject var store: EditorStore
+    var body: some View {
+      Text("\(store.outline.count) 个标题")
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .monospacedDigit()
+    }
+  }
+
+  @ViewBuilder private var documentTools: some View {
+    if let tab = tabStore.activeGroup.activeTab, tab.kind == .pdf, let url = tab.url {
+      PDFSidebarView(url: url, segment: pdfSegment)
     } else {
       // 大纲 / 反向链接分界线可拖动（VSplitView）；ideal 高度引导首次分配——反向链接默认占较小空间。
       // 限制：拖动后的比例不持久（macOS 13 SplitView 无比例观测 API，同 FR-1.6 已知偏差）
@@ -349,6 +396,9 @@ private struct DetailPanelToggleButton: View {
         EditorModePicker(store: store)
       }
     }
+    if tabStore.activeEditorStore != nil {
+      ToolbarItem(placement: .primaryAction) { TypographyButton() }
+    }
     ToolbarItem(placement: .primaryAction) {
       // 导出菜单（设计稿 #btnExport）
       Menu {
@@ -373,7 +423,7 @@ private struct DetailPanelToggleButton: View {
     ToolbarItem(placement: .primaryAction) {
       // AI 助手（FR-AI.2；⌘⇧A / 命令面板同源开关）
       Button {
-        workspaceStore.isAIAssistantPresented.toggle()
+        session.toggleAssistant()
       } label: {
         Image(systemName: workspaceStore.isAIAssistantPresented ? "sparkles.rectangle.stack.fill" : "sparkles.rectangle.stack")
       }
@@ -409,14 +459,17 @@ private struct DetailPanelToggleButton: View {
 
   /// 导出当前 PDF 的全部标注到目标笔记，并在新标签中打开该笔记
   private func exportAnnotations() {
-    guard let url = AnnotationExportFlow.run(store: annotationStore) else { return }
+    guard let url = AnnotationExportFlow.run(store: annotationStore, session: session) else { return }
     tabStore.open(url: url)
   }
 
   /// 导出当前 md 为 PDF / HTML（FR-2.9）
   private func exportMarkdown(_ format: MarkdownExportFlow.Format) {
     guard let store = tabStore.activeEditorStore else { return }
-    MarkdownExportFlow.run(format, store: store, workspaceRoot: workspaceStore.root?.id)
+    Task { @MainActor in
+      guard await store.refreshFromKernel() else { return session.showSyncFailure() }
+      MarkdownExportFlow.run(format, store: store, workspaceRoot: workspaceStore.root?.id)
+    }
   }
 
   // MARK: - 命令面板（FR-6.3）
@@ -458,7 +511,7 @@ private struct DetailPanelToggleButton: View {
       _ = workspaceStore.createFolder(in: workspaceStore.root!.id, undo: nil)
     })
     commands.append(AppCommand(id: "save", title: String(localized: "保存"), section: String(localized: "文件"), shortcut: "⌘S", isEnabled: { tabStore.activeEditorStore != nil }) {
-      tabStore.activeEditorStore?.flushPendingSave()
+      session.saveActiveMarkdown()
     })
     commands.append(AppCommand(id: "quick-open", title: String(localized: "快速打开…"), section: String(localized: "文件"), shortcut: "⌘P", isEnabled: { hasWorkspace }) {
       workspaceStore.isQuickOpenPresented = true
@@ -557,7 +610,7 @@ private struct DetailPanelToggleButton: View {
       section: String(localized: "视图"),
       shortcut: "⌘⇧A"
     ) {
-      workspaceStore.isAIAssistantPresented.toggle()
+      session.toggleAssistant()
     })
     commands.append(AppCommand(id: "settings", title: String(localized: "设置…"), section: String(localized: "其他"), shortcut: "⌘,") {
       NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
@@ -655,7 +708,7 @@ private struct EditorModePicker: View {
       }
     }
     .pickerStyle(.segmented)
-    .frame(width: 260)
+    .frame(width: 234)
   }
 }
 
@@ -718,7 +771,7 @@ private struct EdgeTabDropZone: View {
 private struct SidebarMaterialBackground: NSViewRepresentable {
   func makeNSView(context: Context) -> NSVisualEffectView {
     let view = NSVisualEffectView()
-    view.material = .titlebar
+    view.material = .sidebar
     view.blendingMode = .behindWindow
     view.state = .active
     return view

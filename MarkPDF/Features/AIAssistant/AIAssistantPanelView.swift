@@ -423,7 +423,7 @@ struct AIAssistantPanelView: View {
   @EnvironmentObject private var pdfStore: PDFReaderStore
   @EnvironmentObject private var transcriptScroll: AITranscriptScrollCoordinator
 
-  @State private var draft = ""
+  private var draft: String { chat.composerDraft }
   @State private var toast: String?
   @FocusState private var inputFocused: Bool
   /// 回车发送 / ⌘↵ 换行监听（TextEditor 内 onKeyPress 拿不到修饰键，走 AppKit 通道）
@@ -468,7 +468,7 @@ struct AIAssistantPanelView: View {
       // 交互约定（2026-08-19 用户决策）：回车发送；⌘↵ 在光标处换行（TextEditor
       // 默认不响应 cmd+return，须手动向响应者插入）
       sendKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [self] event in
-        guard event.keyCode == 36, inputFocused else { return event }
+        guard event.keyCode == 36, inputFocused, workspaceStore.isAIAssistantPresented else { return event }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if flags.contains(.command) {
           if let textView = NSApp.keyWindow?.firstResponder as? NSTextView {
@@ -481,6 +481,9 @@ struct AIAssistantPanelView: View {
         return nil
       }
     }
+    .onChange(of: workspaceStore.isAIAssistantPresented) { _, active in
+      if !active { inputFocused = false }
+    }
     .onDisappear {
       if let sendKeyMonitor {
         NSEvent.removeMonitor(sendKeyMonitor)
@@ -488,67 +491,26 @@ struct AIAssistantPanelView: View {
     }
   }
 
-  // MARK: - 头部
-
+  // 会话信息与面板操作分开，避免窄栏内模型名挤占操作区。
   private var header: some View {
-    VStack(alignment: .leading, spacing: 2) {
-      HStack(spacing: 6) {
-        Image(systemName: "sparkles")
-          .foregroundStyle(.secondary)
-        Text("AI 助手")
-          .font(.system(size: AppTypography.panelTitle, weight: .semibold))
-        if !chat.providerBadge.isEmpty {
-          Text(chat.providerBadge)
-            .font(.system(size: AppTypography.secondary))
-            .foregroundStyle(.tertiary)
-            .lineLimit(1)
-        }
-        Spacer()
-        // AI 写作开关（2026-08-19）：带文字胶囊，状态与作用一眼可辨
-        Button {
-          chat.isWritingMode.toggle()
-        } label: {
-          HStack(spacing: 3) {
-            Image(systemName: "pencil.line")
-              .font(.system(size: AppTypography.metadata, weight: .semibold))
-            Text("写作")
-              .font(.system(size: AppTypography.secondary, weight: .medium))
-          }
-          .padding(.horizontal, 8)
-          .padding(.vertical, 4)
-          .background(
-            chat.isWritingMode ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.06),
-            in: Capsule()
-          )
-          .foregroundStyle(chat.isWritingMode ? Color.accentColor : Color.secondary)
-        }
-        .buttonStyle(.plain)
-        .help(chat.isWritingMode ? "AI 写作已开：提问将产出文件变更提案（点击关闭）" : "AI 写作已关：仅问答（点击开启写作）")
-        Button {
-          chat.newSession()
-        } label: {
-          Image(systemName: "arrow.counterclockwise")
-            .foregroundStyle(.secondary)
-        }
-        .buttonStyle(.plain)
-        .help("清空当前会话，重新开始")
-        .disabled(chat.messages.isEmpty)
-        Button {
-          workspaceStore.isAIAssistantPresented = false
-        } label: {
-          Image(systemName: "xmark")
-        }
-        .buttonStyle(.plain)
-        .help("关闭 AI 助手")
+    HStack(spacing: 6) {
+      if !chat.providerBadge.isEmpty {
+        Text(chat.providerBadge)
+          .lineLimit(1)
+          .layoutPriority(1)
+          .help(chat.providerBadge)
+        Text("·").foregroundStyle(.tertiary)
       }
-      // 会话线程归属（FR-AI.3：每文档一条线程，切文档自动切换）
-      Text(threadCaption)
-        .font(.system(size: AppTypography.secondary))
-        .foregroundStyle(.tertiary)
+      Text(chat.activeDocName ?? String(localized: "工作区通用"))
         .lineLimit(1)
+        .truncationMode(.middle)
+        .help(threadCaption)
+      Spacer(minLength: 0)
     }
-    .padding(.horizontal, 10)
-    .padding(.vertical, 8)
+    .font(.system(size: AppTypography.secondary))
+    .foregroundStyle(.secondary)
+    .padding(.horizontal, 12)
+    .padding(.vertical, 7)
     .alert(
       "AI 会话文件损坏",
       isPresented: Binding(
@@ -684,7 +646,7 @@ struct AIAssistantPanelView: View {
         // TextEditor：长文超出自动内滚（TextField 长文不滚动的实测反馈）；
         // 回车发送、⌘↵ 换行（2026-08-19 用户决策）
         ZStack(alignment: .topLeading) {
-          TextEditor(text: $draft)
+          TextEditor(text: $chat.composerDraft)
             .font(.system(size: AppTypography.primary))
             .scrollContentBackground(.hidden)
             // 高度交给外层分栏的下栏（ NSSplitView 逐帧驱动）
@@ -773,10 +735,10 @@ struct AIAssistantPanelView: View {
   private func sendDraft() {
     let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !question.isEmpty, chat.phase != .streaming else { return }
-    draft = ""
+    guard chat.send(question) else { return }
+    chat.composerDraft = ""
     // 自己发问视为回到追更状态（滚动恢复自动跟随）
     isPinnedToBottom = true
-    chat.send(question)
   }
 
 }
@@ -876,4 +838,44 @@ final class ComposerSplitNSSplitView: NSSplitView {
     .environmentObject(PDFReaderStore())
     .environmentObject(AITranscriptScrollCoordinator())
     .frame(width: 320, height: 560)
+}
+
+/// Shares the inspector's first row with the directory and assistant tabs.
+struct AssistantHeaderActions: View {
+  @EnvironmentObject private var chat: AIChatStore
+
+  var body: some View {
+    HStack(spacing: 8) {
+      // AI 写作开关（2026-08-19）：带文字胶囊，状态与作用一眼可辨
+      Button {
+        chat.isWritingMode.toggle()
+      } label: {
+        HStack(spacing: 3) {
+          Image(systemName: "pencil.line")
+            .font(.system(size: AppTypography.metadata, weight: .semibold))
+          Text("写作")
+            .font(.system(size: AppTypography.secondary, weight: .medium))
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(
+          chat.isWritingMode ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.06),
+          in: Capsule()
+        )
+        .foregroundStyle(chat.isWritingMode ? Color.accentColor : Color.secondary)
+      }
+      .buttonStyle(.plain)
+      .help(chat.isWritingMode ? "AI 写作已开：提问将产出文件变更提案（点击关闭）" : "AI 写作已关：仅问答（点击开启写作）")
+      Button {
+        chat.newSession()
+      } label: {
+        Image(systemName: "arrow.counterclockwise")
+          .foregroundStyle(.secondary)
+      }
+      .buttonStyle(.plain)
+      .help("清空当前会话，重新开始")
+      .disabled(chat.messages.isEmpty)
+    }
+    .fixedSize()
+  }
 }

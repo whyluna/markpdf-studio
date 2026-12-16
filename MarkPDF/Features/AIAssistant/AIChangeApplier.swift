@@ -366,12 +366,18 @@ enum AIChangeApplier {
     highlight: (ranges: [[Int]], firstLine: Int)? = nil
   ) async -> FileResult {
     if let store = environment.findEditorStore(url) {
+      guard store.mode != .reading, !store.isLoading else {
+        return FileResult(path: relative, outcome: .failed(String(localized: "请等待文档载入并切换到编辑模式")))
+      }
       _ = await withCheckedContinuation { continuation in
         environment.applyViaKernel(store, newText) { continuation.resume(returning: $0) }
       }
       // 不论内核是否成功都先同步 Native 权威状态。成功分支不能只等 Web 侧
       // contentChanged 防抖回传，否则应用完成与 store 更新之间存在可见旧内容窗口。
       environment.persistViaStore(store, newText)
+      if store.currentFileURL != nil && store.hasUnsavedChanges {
+        return FileResult(path: relative, outcome: .failed(String(localized: "修改已保留在编辑器中，尚未写入磁盘")))
+      }
       if let highlight {
         environment.highlightApplied(url, highlight.ranges, highlight.firstLine)
       }
@@ -408,7 +414,7 @@ enum AIChangeApplier {
         continue
       }
       if let store = environment.findEditorStore(snapshot.url) {
-        guard store.text == expected else {
+        guard store.mode != .reading, !store.isLoading, store.text == expected else {
           results.append(FileResult(path: snapshot.url.lastPathComponent, outcome: .failed("应用后文件又被编辑，已保护后续内容")))
           remaining.editedSnapshots.append(snapshot)
           continue

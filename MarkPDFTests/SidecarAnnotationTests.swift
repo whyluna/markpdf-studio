@@ -171,11 +171,13 @@ final class SidecarAnnotationTests: XCTestCase {
     XCTAssertTrue(store.isSidecarMode)
     XCTAssertNotNil(store.lastError, "sidecar 损坏必须经 lastError 上报（NFR-5）")
 
+    let saved = doc.page(at: 0)?.annotations
     // 写回被抑制：标注变更 + flush 后原文件字节不变
     store.add(
       PDFAnnotation(bounds: CGRect(x: 1, y: 1, width: 10, height: 10), forType: .highlight, withProperties: nil),
       to: try XCTUnwrap(doc.page(at: 0)))
     store.flushPendingWrites(blocking: true)
+    XCTAssertEqual(doc.page(at: 0)?.annotations, saved)
     XCTAssertEqual(try Data(contentsOf: sidecarURL), corrupt, "加载失败后不得写回覆盖原 sidecar")
   }
 

@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import PDFKit
 import os
 
 /// Markdown 导出流程（FR-2.9）：内核渲染独立 HTML → HTML 直接写盘 / 离屏 WKWebView 转 PDF。
@@ -34,7 +35,7 @@ enum MarkdownExportFlow {
       workspaceRoot: workspaceRoot
     ) { html, title in
       guard let html, !html.isEmpty else {
-        alert(title: String(localized: "导出失败"), message: String(localized: "渲染结果为空或内核超时，请稍后再试。"))
+        alert(title: String(localized: "导出失败"), message: session.failureReason ?? String(localized: "渲染结果为空或内核超时，请稍后再试。"))
         return
       }
       presentSavePanel(format: format, suggestedName: title ?? String(localized: "导出")) { url in
@@ -44,7 +45,6 @@ enum MarkdownExportFlow {
         case .pdf:
           MarkdownPDFGenerator().generate(
             html: html,
-            inDirectory: store.currentFileURL?.deletingLastPathComponent(),
             to: url
           )
         }
@@ -82,17 +82,16 @@ enum MarkdownExportFlow {
 }
 
 /// 离屏 WKWebView 渲染导出的 HTML 并转 PDF（排版与编辑态渲染一致，FR-2.9 验收）。
-/// 临时 HTML 写入 md 所在目录（隐藏文件，用完即删），相对图片路径因此可解析；
-/// KaTeX CSS/字体走 app bundle 内绝对 file:// 路径（WebContent 进程可读 bundle）。
+/// 图片与公式字体已自包含，打印临时文件只写应用自己的临时目录。
 @MainActor
 final class MarkdownPDFGenerator: NSObject, WKNavigationDelegate {
-  private let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 794, height: 1123))
+  private let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 595, height: 842))
   private var tempFile: URL?
   private var outputURL: URL?
 
   /// 渲染并写出 PDF；失败弹提示。调用方无需持有本对象（自保持至完成）。
-  func generate(html: String, inDirectory dir: URL?, to output: URL) {
-    let dir = dir ?? FileManager.default.temporaryDirectory
+  func generate(html: String, to output: URL) {
+    let dir = FileManager.default.temporaryDirectory
     let temp = dir.appendingPathComponent(".markpdf-export-\(UUID().uuidString).html")
     do {
       try html.write(to: temp, atomically: true, encoding: .utf8)
@@ -103,7 +102,7 @@ final class MarkdownPDFGenerator: NSObject, WKNavigationDelegate {
     tempFile = temp
     outputURL = output
     webView.navigationDelegate = self
-    webView.loadFileURL(temp, allowingReadAccessTo: dir)
+    webView.loadFileURL(temp, allowingReadAccessTo: temp)
     // 自保持：delegate 引用链维持到完成
     MarkdownPDFGeneratorPool.retain(self)
   }
@@ -128,33 +127,38 @@ final class MarkdownPDFGenerator: NSObject, WKNavigationDelegate {
     }
   }
 
-  /// 页面加载完成：稍等图片等异步资源落定再打印
+  /// NSPrintOperation may report an unbounded range of blank pages on newer WebKit.
+  /// Lay out explicit A4 sheets and request exactly one vector PDF page per sheet.
   private func finish() {
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-      guard let self, let outputURL else { return }
-      // NSPrintOperation 打印通道（Safari 同款）：A4 真实分页 + 遵循打印排版。
-      // （WKWebView.createPDF 只是内容快照：整篇挤成一两页超长页，不做打印分页——已实测）
-      let printInfo = NSPrintInfo()
-      printInfo.paperSize = NSSize(width: 595, height: 842)  // A4（pt）
-      printInfo.topMargin = 48
-      printInfo.bottomMargin = 48
-      printInfo.leftMargin = 48
-      printInfo.rightMargin = 48
-      printInfo.jobDisposition = .save
-      (printInfo.dictionary() as NSMutableDictionary)[NSPrintInfo.AttributeKey.jobSavingURL] = outputURL
-      let operation = webView.printOperation(with: printInfo)
-      operation.showsPrintPanel = false
-      operation.showsProgressPanel = false
-      // AppKit 打印体系约定主线程使用：run() 内部是嵌套 runloop 模态执行，期间 UI 事件
-      // 照常派发；后台线程跑依赖主线程 IPC 的 WebKit 打印是未定义行为区（不同系统/WebKit
-      // 版本有空白页/死锁报告），宁可主线程模态也不赌后台
-      let succeeded = operation.run()
-      if succeeded, FileManager.default.fileExists(atPath: outputURL.path) {
-        Logger.editor.info("已导出 PDF: \(outputURL.lastPathComponent, privacy: .public)")
-      } else {
-        MarkdownExportFlow.alert(title: String(localized: "导出失败"), message: String(localized: "PDF 打印任务未完成。"))
-      }
-      self.cleanup()
+    guard let scriptURL = Bundle.main.url(forResource: "print", withExtension: "js", subdirectory: "dist"),
+      let script = try? String(contentsOf: scriptURL, encoding: .utf8), let outputURL else {
+      return fail(CocoaError(.fileReadUnknown))
+    }
+    Task { @MainActor in
+      do {
+        let pages: Int = try await withCheckedThrowingContinuation { continuation in
+          webView.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { result in
+            switch result {
+            case .success(let count as Int) where count > 0: continuation.resume(returning: count)
+            case .failure(let error): continuation.resume(throwing: error)
+            default: continuation.resume(throwing: CocoaError(.fileReadCorruptFile))
+            }
+          }
+        }
+        let pdf = PDFDocument()
+        for index in 0..<pages {
+          let config = WKPDFConfiguration()
+          config.rect = CGRect(x: 0, y: CGFloat(index * 842), width: 595, height: 842)
+          let bytes = try await webView.pdf(configuration: config)
+          guard let slice = PDFDocument(data: bytes), let page = slice.page(at: 0) else {
+            throw CocoaError(.fileReadCorruptFile)
+          }
+          pdf.insert(page, at: index)
+        }
+        guard let data = pdf.dataRepresentation() else { throw CocoaError(.fileWriteUnknown) }
+        try data.write(to: outputURL, options: .atomic)
+        cleanup()
+      } catch { fail(error) }
     }
   }
 

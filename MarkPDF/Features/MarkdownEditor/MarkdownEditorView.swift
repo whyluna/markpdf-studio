@@ -31,6 +31,13 @@ struct MarkdownEditorView: NSViewRepresentable {
   @Binding var text: String
   /// 外部文档标识（打开的文件 URL）：变化时内核整体载入 `text`；nil 表示欢迎页草稿
   let documentID: URL?
+  let store: EditorStore?
+  let layout: SettingsStore.Layout
+  let tableFullWidth: Bool
+  let codeWrap: Bool
+  let codeNumbers: Bool
+  let fragment: String?
+  let generation: Int
   let mode: EditorMode
   let theme: EditorTheme
   /// 请求内核滚动到指定行（FR-2.6 大纲跳转）；消费后经 `onScrollHandled` 清零
@@ -69,11 +76,16 @@ struct MarkdownEditorView: NSViewRepresentable {
   /// 光标行变化回调（FR-1.6；内核 500ms 防抖上报）
   var onCursorMoved: ((Int) -> Void)?
   /// 文件回链打开回调（FR-5.3；参数为解析后的文件 URL 与可选页码）
-  var onOpenFileLink: ((URL, Int?) -> Void)?
+  var onOpenFileLink: ((URL, Int?, String?) -> Void)?
 
   init(
     text: Binding<String>,
     documentID: URL? = nil,
+    store: EditorStore? = nil,
+    layout: SettingsStore.Layout = .fixed,
+    tableFullWidth: Bool = false,
+    codeWrap: Bool = true,
+    codeNumbers: Bool = false,
     mode: EditorMode = .wysiwyg,
     theme: EditorTheme = .light,
     scrollToLine: Int? = nil,
@@ -95,10 +107,17 @@ struct MarkdownEditorView: NSViewRepresentable {
     onKernelRequestsHandled: (() -> Void)? = nil,
     onKernelConsumerChanged: ((Bool) -> Void)? = nil,
     onCursorMoved: ((Int) -> Void)? = nil,
-    onOpenFileLink: ((URL, Int?) -> Void)? = nil
+    onOpenFileLink: ((URL, Int?, String?) -> Void)? = nil
   ) {
     _text = text
     self.documentID = documentID
+    self.store = store
+    self.layout = layout
+    self.tableFullWidth = tableFullWidth
+    self.codeWrap = codeWrap
+    self.codeNumbers = codeNumbers
+    fragment = store?.pendingFragment
+    generation = store?.loadGeneration ?? 0
     self.mode = mode
     self.theme = theme
     self.scrollToLine = scrollToLine
@@ -162,18 +181,21 @@ struct MarkdownEditorView: NSViewRepresentable {
     }
     bridge.on(.contentChanged) { [weak coordinator = context.coordinator] payload, _ in
       guard let text = payload["text"] as? String else { return }
-      Task { @MainActor in
-        coordinator?.contentDidChange(text)
+      MainActor.assumeIsolated {
+        guard let coordinator, payload["session"] as? String == coordinator.session else { return }
+        coordinator.contentDidChange(text)
       }
     }
     bridge.on(.outline) { [weak coordinator = context.coordinator] payload, _ in
       Task { @MainActor in
+        guard payload["session"] as? String == coordinator?.session else { return }
         coordinator?.outlineDidChange(payload)
       }
     }
     bridge.on(.cursor) { [weak coordinator = context.coordinator] payload, _ in
       guard let line = payload["line"] as? Int else { return }
       Task { @MainActor in
+        guard payload["session"] as? String == coordinator?.session else { return }
         coordinator?.parent.onCursorMoved?(line)
       }
     }
@@ -208,11 +230,16 @@ struct MarkdownEditorView: NSViewRepresentable {
   func updateNSView(_ webView: WKWebView, context: Context) {
     context.coordinator.parent = self
     // 外部文档切换（打开/切换文件）时整体载入；text 与 documentID 同源（EditorStore 同步更新）
-    if context.coordinator.lastDocumentID != documentID {
+    if context.coordinator.lastDocumentID != documentID || context.coordinator.lastGeneration != generation {
+      context.coordinator.lastGeneration = generation
       context.coordinator.lastDocumentID = documentID
       context.coordinator.loadDocument(text)
     }
     context.coordinator.pushModeAndThemeIfNeeded()
+    if let fragment, context.coordinator.isReady {
+      context.coordinator.bridge.notify(.scrollToFragment, payload: ["fragment": fragment])
+      DispatchQueue.main.async { if store?.pendingFragment == fragment { store?.pendingFragment = nil } }
+    }
     // 大纲跳转请求（FR-2.6）：消费后异步清零（避免在视图更新途中改 @Published）
     if let line = scrollToLine {
       context.coordinator.scrollTo(line: line)
@@ -243,6 +270,7 @@ struct MarkdownEditorView: NSViewRepresentable {
     coordinator.parent.onKernelConsumerChanged?(false)
     // 销毁前兜底取回内核全文（FR-2.7）：内核 300ms 防抖窗口内未上报的尾巴，
     // 取回后与宿主文本比对，不同则以内核为准走正常 contentDidChange（含自动保存）
+    coordinator.parent.store?.readLiveText = nil
     coordinator.fetchContentBeforeDismantle(retaining: nsView)
   }
 }
@@ -257,7 +285,9 @@ extension MarkdownEditorView {
     /// markpdf-file 协议处理器（FR-2.3 图片供给）
     let schemeHandler = LocalFileSchemeHandler()
 
-    private var isReady = false
+    fileprivate var isReady = false
+    fileprivate var session = UUID().uuidString
+    var lastGeneration = -1
     private var lastPushedMode: EditorMode?
     private var lastPushedTheme: EditorTheme?
     /// 排版去重键（FR-7.2/2.10）
@@ -266,6 +296,10 @@ extension MarkdownEditorView {
       var fontSize: Double
       var lineHeight: Double
       var paraGap: Double
+      var layout: SettingsStore.Layout
+      var tableFullWidth: Bool
+      var wrap: Bool
+      var numbers: Bool
       var pageWidth: Double
       var typewriter: Bool
       var focusMode: Bool
@@ -287,7 +321,16 @@ extension MarkdownEditorView {
     /// 内核加载完成：注入初始内容与当前模式/主题
     func kernelDidReady() {
       isReady = true
-      bridge.notify(.setContent, payload: contentPayload(parent.text))
+      parent.store?.readLiveText = { [weak self] completion in
+        guard let self else { return completion(nil) }
+        self.fetchContent(completion: completion)
+      }
+      lastGeneration = parent.generation
+      loadDocument(parent.text)
+      if let fragment = parent.fragment {
+        bridge.notify(.scrollToFragment, payload: ["fragment": fragment])
+        parent.store?.pendingFragment = nil
+      }
       lastDocumentID = parent.documentID
       lastPushedMode = nil
       lastPushedTheme = nil
@@ -318,7 +361,7 @@ extension MarkdownEditorView {
 
     /// setContent 载荷：文本 + 文档基准目录（图片相对路径解析，FR-2.3）+ 恢复编辑行（FR-1.6）
     private func contentPayload(_ text: String) -> [String: Any] {
-      var payload: [String: Any] = ["text": text]
+      var payload: [String: Any] = ["text": text, "session": session]
       if let baseURL = parent.documentID?.deletingLastPathComponent().absoluteString {
         payload["baseURL"] = baseURL
       }
@@ -345,6 +388,8 @@ extension MarkdownEditorView {
         fontSize: parent.fontSize,
         lineHeight: parent.lineHeight,
         paraGap: parent.paraGap,
+        layout: parent.layout, tableFullWidth: parent.tableFullWidth,
+        wrap: parent.codeWrap, numbers: parent.codeNumbers,
         pageWidth: parent.pageWidth,
         typewriter: parent.typewriter,
         focusMode: parent.focusMode
@@ -356,7 +401,9 @@ extension MarkdownEditorView {
           "fontSize": typography.fontSize,
           "lineHeight": typography.lineHeight,
           "paraGap": typography.paraGap,
-          "pageWidth": typography.pageWidth,
+          "pageWidth": typography.pageWidth, "layout": typography.layout.rawValue,
+          "tableFullWidth": typography.tableFullWidth,
+          "wrap": typography.wrap, "numbers": typography.numbers,
         ])
         bridge.notify(.setTypewriter, payload: ["enabled": typography.typewriter])
         bridge.notify(.setFocusMode, payload: ["enabled": typography.focusMode])
@@ -429,14 +476,16 @@ extension MarkdownEditorView {
     /// 外部载入新文档（打开文件时使用）；整体替换内容并重置内核撤销栈（换档即重置，防跨档 ⌘Z 串档）
     func loadDocument(_ text: String) {
       guard isReady else { return }
+      session = UUID().uuidString
       bridge.notify(.setContent, payload: contentPayload(text))
     }
 
     /// 从内核取回最新文本（视图销毁前兜底取回用）。
     /// 失败/异常载荷也回调（nil）：调用方在回调里收口 webView 强引用，失败路径不得静默悬挂
     func fetchContent(completion: @escaping (String?) -> Void) {
+      let token = session
       bridge.request(.getContent) { result in
-        guard case .success(let payload) = result, let text = payload["text"] as? String else {
+        guard case .success(let payload) = result, payload["session"] as? String == token, let text = payload["text"] as? String else {
           completion(nil)
           return
         }
@@ -449,12 +498,14 @@ extension MarkdownEditorView {
     func fetchContentBeforeDismantle(retaining webView: WKWebView) {
       guard isReady else { return }
       let baseline = parent.text
-      fetchContent { [weak self] fetched in
+      let old = parent
+      fetchContent { fetched in
         withExtendedLifetime(webView) {}
-        Task { @MainActor [weak self] in
+        Task { @MainActor in
           // 取回失败（nil）或与宿主一致：无需回写
-          guard let self, let fetched, fetched != baseline else { return }
-          self.parent.onContentChanged?(fetched)
+          guard let fetched, fetched != baseline, old.text == baseline,
+            old.store?.loadGeneration == old.generation, old.store?.kernelConsumerAlive == false else { return }
+          old.onContentChanged?(fetched)
         }
       }
     }
@@ -463,7 +514,7 @@ extension MarkdownEditorView {
     func openLink(_ urlString: String) {
       if let url = URL(string: urlString),
         let scheme = url.scheme?.lowercased(),
-        scheme == "http" || scheme == "https"
+        scheme == "http" || scheme == "https" || scheme == "mailto"
       {
         NSWorkspace.shared.open(url)
         return
@@ -476,7 +527,8 @@ extension MarkdownEditorView {
         )
       else { return }
       Logger.editor.debug("回链跳转: \(target.lastPathComponent, privacy: .public) page=\(link.page ?? -1)")
-      parent.onOpenFileLink?(target, link.page)
+      let fragment = urlString.split(separator: "#", maxSplits: 1).dropFirst().first.map(String.init)
+      parent.onOpenFileLink?(target, link.page, fragment)
     }
 
     /// 图片存盘请求（FR-2.5）：写工作区 assets/ 并应答相对路径；失败应答 error 并弹提示

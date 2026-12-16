@@ -57,6 +57,7 @@ struct WindowRootView: View {
           // 换挂到别的窗口前先摘旧 observer（旧窗关闭不得对本 session 再 flush/unregister）
           accessor.removeCloseObserver()
           session.window = window
+          accessor.gate.attach(window, session: session)
           // 关闭系统窗口恢复：现场恢复由应用自身的快照体系负责（restoreWindows），
           // 系统恢复会在启动时额外重建上次的窗口（冷启动双击文件会凭空多出空窗口）
           window.isRestorable = false
@@ -126,6 +127,7 @@ private struct WindowAccessor: NSViewRepresentable {
   /// 闭包捕获的整棵 WindowSession 对象图一起驻留（每关一窗泄漏一份，实测审查发现）
   @MainActor
   final class Coordinator {
+    let gate = MarkdownWindowGate()
     private var closeObserverToken: (any NSObjectProtocol)?
 
     func observeClose(window: NSWindow, handler: @escaping () -> Void) {
