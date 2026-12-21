@@ -58,19 +58,8 @@
 			</array>
 		</dict>
 	</array>
-	<key>UTImportedTypeDeclarations</key>
-	<array>
-		<dict>
-			<key>UTTypeIdentifier</key><string>org.jsonlines.jsonl</string>
-			<key>UTTypeConformsTo</key><array><string>public.text</string></array>
-			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>jsonl</string><string>ndjson</string></array></dict>
-		</dict>
-		<dict>
-			<key>UTTypeIdentifier</key><string>org.apache.parquet</string>
-			<key>UTTypeConformsTo</key><array><string>public.data</string></array>
-			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>parquet</string></array></dict>
-		</dict>
-	</array>
+	<key>CFBundleDisplayName</key>
+	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -93,6 +82,16 @@
 	<string>NSApplication</string>
 	<key>UTImportedTypeDeclarations</key>
 	<array>
+		<dict>
+			<key>UTTypeIdentifier</key><string>org.jsonlines.jsonl</string>
+			<key>UTTypeConformsTo</key><array><string>public.text</string></array>
+			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>jsonl</string><string>ndjson</string></array></dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key><string>org.apache.parquet</string>
+			<key>UTTypeConformsTo</key><array><string>public.data</string></array>
+			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>parquet</string></array></dict>
+		</dict>
 		<dict>
 			<key>UTTypeConformsTo</key>
 			<array>

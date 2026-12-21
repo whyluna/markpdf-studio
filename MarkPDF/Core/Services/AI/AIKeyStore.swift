@@ -146,7 +146,7 @@ final class AIKeyStore: ObservableObject {
     // 读不回即删掉刚写的不可用条目（草稿保留在输入框，用户重粘即可）
     if !trimmed.isEmpty, storage.string(for: account) != trimmed {
       storage.set(nil, for: account)
-      lastError = String(localized: "API Key 已写入但系统拒绝本应用读取（应用重新签名后会出现一次）。请重新粘贴并再点一次「保存」；若仍失败，请在「钥匙串访问」中删除 MarkPDF 的条目后重试。")
+      lastError = String(localized: "Figfold 无法读取刚保存的 API Key。请重新粘贴并点击「保存」。")
       return false
     }
     // 空串在存储层视为删除，状态集合同步口径

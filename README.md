@@ -1,66 +1,79 @@
-# MarkPDF Studio
+<p align="center">
+  <img src="docs/images/figfold-v1.2.0.png" width="100%" alt="Figfold 研页 · 文献阅读、数据分析、报告写作">
+</p>
 
-**macOS 原生科研工作台**，在同一个窗口里标注 PDF、分析实验数据、绘制图表和撰写 Markdown 报告，也可以让内置 AI 助手辅助阅读与写作。
+<p align="center">
+  <a href="https://github.com/whyluna/markpdf-studio/releases/download/v1.2.0/Figfold-1.2.0.dmg"><strong>下载 Figfold 1.2.0</strong></a>
+  &nbsp; · &nbsp; <a href="https://github.com/whyluna/markpdf-studio/releases/tag/v1.2.0">版本说明</a>
+  &nbsp; · &nbsp; <a href="docs/功能说明.md">使用手册</a>
+  &nbsp; · &nbsp; <a href="docs/科研工作台.md">数据格式与限制</a>
+</p>
 
-<img width="1672" height="941" alt="MarkPDF Studio：Markdown、PDF 与 AI Agent 一体化工作台" src="docs/images/markpdf-hero-v1.0.3.png" />
+**Figfold 研页** 是一款 macOS 原生科研工作台，原名 MarkPDF Studio。把论文、数据和笔记放在同一个文件夹里，就能一边读 PDF，一边核对原始数据，把图表和带页码的引用写进 Markdown 报告。
 
-[![Release](https://img.shields.io/github/v/release/whyluna/markpdf-studio)](https://github.com/whyluna/markpdf-studio/releases)
+核心阅读、标注、数据分析和写作功能可离线使用，无需注册。支持 macOS 15 及以上的 Apple Silicon 和 Intel Mac。
 
-## 这是什么
+## 从一篇论文到一份报告
 
-MarkPDF 把通常分散在阅读器、Markdown 编辑器和 AI 对话框里的工作，收进一个轻量原生窗口：
+下面的四张截图来自 Figfold 1.2.0。示例使用模拟观测值，演示如何比较广场、林荫步道和湖畔的午后气温。
 
-- **Markdown + PDF 一体**：同一工作区管理源文件，左右分栏对照，PDF 标注、页码回链和 Markdown 笔记直接连起来
-- **实验数据与报告**　从[模拟实验表](docs/科研工作台示例.csv)筛选记录、计算分位数、绘制图表，再将结果插入 Markdown 报告。源数据更新后，可以单独刷新一份快照。[查看操作说明和格式限制](docs/科研工作台.md)
-- **PDF 阅读 Agent**：基于选中文字、当前文档与工作区资料检索作答，保留 `[§章节]` / `[p.页码]` 来源锚点
-- **Markdown 写作 Agent**：先生成可逐段审查的文件修改提案，确认后才落盘，可查看 diff、部分接受和整批撤销
-- **轻量且文件优先**：原生 SwiftUI + PDFKit，Markdown 是纯文本、标注是标准 PDF Annotation，不依赖私有数据库
+### 01　对照原文做笔记
 
-适合：
+按 **⌘⇧O** 打开工作文件夹，将笔记标签拖到右侧分栏。选中 PDF 中的一段话，按 **⇧⌘C** 复制带页码的引用。写作时按住 **⌘** 点击笔记中的链接，就能回到对应页面。
 
-- **研究生 / 科研人员**：大量阅读 PDF 论文，需要高亮批注、随手翻译、沉淀结构化笔记，并让 AI 基于文献本身回答问题（答案带 `[§章节]`/`[p.页码]` 引用可回查）
-- **开发者 / 文字工作者**：需要 Typora 级体验的 Markdown 写作工具
+![Figfold 分栏阅读，左侧为示例 PDF，右侧为带原文链接的 Markdown 笔记](docs/images/figfold-v1.2.0-split.png)
 
-**文件即真相**：md 存纯文本源码、PDF 标注写回标准 PDF Annotation（系统预览可见）、AI 会话按文件存纯 JSON（`~/Library/Application Support/MarkPDF/ai-sessions.json`），不使用私有数据库锁死你的数据。核心功能单机离线、无账号、无遥测；AI 为可选能力——自带 API Key（保存在 App 沙盒容器的 0600 权限文件中，旧钥匙串条目只读兼容并自动迁移），内容只在你显式发起时发往你自己配置的服务，首次使用有隐私告知。
+### 02　选中数据生成图表
 
-## 功能亮点
+打开[逐时气温模拟数据](docs/逐时气温-模拟数据.csv)，选择 **A1 到 D16**，点击「图表与报告」。第一列是观测时间，另外三列分别对应三个站点。还可以切换柱状图或散点图，在选区中计算均值、标准差、P95 和 P99。
 
-| 模块 | 能力 |
-|---|---|
-| **Markdown 编辑** | 所见即所得 / 源码 / 阅读三模式 · 常用 GFM 语法 · 表内横向滚动与全宽切换 · 代码行号与换行 · KaTeX / Mermaid / 脚注 / 高亮 / Callout · 文内 TOC · 图片尺寸语法与粘贴自动入 assets · 导出 PDF / HTML · 打字机与专注模式 |
-| **图片预览** | 单击查看大图 · 捏合缩放 · 双指平移 · 方向键切图 · ⌥ 单击编辑图片源码 |
-| **[科研数据工作台](docs/科研工作台.md)** | 多编码 CSV / TSV / TXT · XLSX / ODS · JSON / JSONL · 只读 XLS / XLSM / Parquet · 分页查询 · 多列筛选排序 · 统计与作图 · Markdown 报告快照 |
-| **PDF 阅读** | 缩放 50%–400% · 内嵌目录 / 可点击目录页提取 / 书签 / 缩略图 · 页内搜索 · 阅读位置记忆 · 夜间主题（智能反色、图片不反色） |
-| **PDF 标注** | 高亮 / 下划线 / 删除线 / 页边批注 · 四色系统 · 写回标准 PDF（自动 .bak 备份）· 只读 sidecar 模式 · 一键导出全部标注为 Markdown（按页分组 + 页码回链 + 增量去重） |
-| **划词翻译** | PDF 选中松手即弹译文气泡 · 双引擎：系统翻译（macOS 15 端侧、不出网）/ AI 大模型 · 中英互译自动判断、目标语言可设 · 顶部开关切自动/手动 |
-| **AI 阅读与写作** | 右侧面板 `⌘⇧A` 多轮流式问答 · 三层上下文（选中文字 / 当前文档 / 工作区工具）· Agent 自主「搜索 → 看大纲 → 读章节」· 回答带来源锚点 · 写作模式生成可审查提案，支持逐段勾选、diff、应用与撤销 · 会话按文档分线程并持久化 |
-| **AI 配置** | 6 家 Provider（OpenAI / DeepSeek / Kimi / Qwen / Gemini / Claude）+ 自定义 OpenAI 兼容 / Anthropic 端点 · 一个 Provider 多模型、逐模型配置上下文窗口 · 翻译与助手独立选型 · Key 存 App 沙盒容器 · 连接测试 |
-| **双向关联** | PDF 选字 ⇧⌘C 复制为带回链引用块 · md 中 ⌘+点击回链跳回 PDF 对应页 · 反向链接面板 |
-| **效率** | ⌘P 快速打开 · ⌘⇧F 全文搜索（md + PDF）· ⌘O 命令面板（支持拼音首字母）· 标签页 / 左右分栏 · 收藏夹与最近打开 · 中英双语界面 · Finder 直接打开 md/PDF/CSV、可设为系统默认应用 |
-| **多窗口** | 每个工作区一个窗口，文件树/标签/标注/AI 会话彼此隔离；外部打开的无关文件独立开窗，不污染现有工作区；已打开的工作区或文件聚焦已有窗口；退出时开着的工作区与独立文件窗口下次启动逐个恢复 |
+![Figfold 中从 CSV 选区生成三条气温曲线，预览后可插入报告](docs/images/figfold-v1.2.0-chart.png)
 
-## 下载安装
+### 03　把结论写入报告
 
-- **要求**：macOS 15 Sequoia 及以上（Apple Silicon / Intel）
-- 下载 [**MarkPDF-1.1.0.dmg**](https://github.com/whyluna/markpdf-studio/releases/download/v1.1.0/MarkPDF-1.1.0.dmg)，打开后把 MarkPDF.app 拖入 Applications（后续版本见 [Releases](https://github.com/whyluna/markpdf-studio/releases)）
-- **SHA-256**：`d2d9530986e2977faff7e318295d0ca19324c5b794c6d150a8bffd17142506be`（通用二进制：`arm64 + x86_64`）
-- **首次打开请右键点击图标 →「打开」**（当前未购买 Apple Developer ID 签名，Gatekeeper 提示「无法验证开发者」属正常现象，仅需首次操作一次）
+广场的日最高气温出现在 14:00，另外两个站点晚了一小时。用同一时刻的温度做比较，才能回答「14:00 的湖畔比广场低几度」。把选区插入报告，表格和图像会保留当前结果。数据更新后，可以只刷新选中的那一份快照。
 
-## 快速上手
+![Figfold 阅读模式下的分析报告，包含温差表格、计算公式、目录和反向链接](docs/images/figfold-v1.2.0-report.png)
 
-1. **⌘⇧O** 打开一个文件夹作为工作区——左侧文件树展示其中的 md / PDF / 数据表 / 图片（也可直接在 Finder 双击 PDF，顺手把所在文件夹设为工作区）
-2. 点 `.md` 进入编辑（三模式切换，停止输入 0.5 秒自动保存，**⌘S** 立即保存）
-3. 点 `.pdf` 阅读：划词即出标注工具条与译文气泡，右侧栏管理缩略图 / 书签 / 标注
-4. 标注完成 → 工具栏导出图标 →「导出全部标注为 Markdown」，按页分组写进笔记并带页码回链
-5. `设置 → AI` 配置一个 Provider 与 API Key，**⌘⇧A** 呼出 AI 助手——问「这篇论文的结论是什么」，答案带 `[§章节]`/`[p.页码]` 引用；开启「工作区」chip 后 AI 可自主检索文件夹里的其他文献
-6. 需要改笔记时打开面板顶部「写作」，让 Agent 生成修改提案；查看 diff、勾选需要的变更后再应用，磁盘文件不会被模型直接改写
-7. 笔记里 **⌘+点击** 回链 → 跳回 PDF 对应页并闪烁；右侧「引用」面板查看反向链接
+### 04　保留可复查的计算步骤
 
-点击 Markdown 工具栏的排版按钮调整版心、字体、行高、段距和代码显示。表格默认与正文对齐，超宽时可在表内横向滚动。打开 **表格全宽** 只展开表格，点击状态栏的宽度按钮可展开整篇文档。新建空白草稿后按 ⌘S 选择保存位置。
+把脚本、公式和原始数据链接写进同一份笔记。代码块支持语法高亮、行号、自动换行和复制。导出 HTML 可内嵌本地图片、公式字体与 Mermaid 图表，导出 PDF 可用于打印。
 
-更多技巧：**⌘O** 打开命令面板，全部功能可搜索执行（支持拼音首字母，如输 `dc` 找「导出」）。
+![Figfold 深色模式中的 Python 代码、行内公式与数据链接](docs/images/figfold-v1.2.0-code.png)
+
+## 安装与升级
+
+1. 下载 [**Figfold-1.2.0.dmg**](https://github.com/whyluna/markpdf-studio/releases/download/v1.2.0/Figfold-1.2.0.dmg)。如果已安装 MarkPDF，请先保存修改并退出旧版。
+2. 打开磁盘映像，把 **Figfold.app** 拖入「应用程序」，从该目录启动。
+3. 从 MarkPDF 升级时，Figfold 会沿用原来的应用标识和数据目录。确认工作区恢复后，可移走旧的 MarkPDF.app。请避免两个版本同时运行。
+
+应用使用 ad-hoc 签名，未经 Apple 公证，首次启动可能出现系统提示。可下载 [SHA-256 校验文件](https://github.com/whyluna/markpdf-studio/releases/download/v1.2.0/Figfold-1.2.0.dmg.sha256) 核对安装包。
+
+~~~text
+5935e4080699b75247386816958ad0db38dd2d8d7e612cb7258866b363884648  Figfold-1.2.0.dmg
+~~~
+
+## 工作区与数据
+
+| 工作内容 | 功能 |
+| --- | --- |
+| 论文阅读 | 目录、缩略图、书签、页内搜索、夜间模式、划词翻译。可高亮、下划线、删除线和批注，支持将标注导出为 Markdown。 |
+| Markdown | 所见即所得、源码和阅读模式。支持 GFM、脚注、公式、Mermaid、图片预览、宽表横向滚动与双向链接。 |
+| 表格编辑 | 多编码 CSV、TSV、分列或定宽 TXT、JSON、JSONL、普通 XLSX 和基础 ODS。支持多列排序、筛选与批量替换。保存保留原始行序，也能单独导出当前视图。 |
+| 文件保护 | XLS、XLSM、Parquet 只读，部分复杂工作簿限制写回。大文件按页读取，检测到数据源被外部修改时保护原件。详见[格式与实测范围](docs/科研工作台.md)。 |
+| 多窗口 | 工作区、文件标签、分栏、收藏、最近打开和阅读位置。按 **⌘P** 快速打开文件，**⌘⇧F** 全文搜索，**⌘O** 查找命令。 |
+
+## AI 助手与隐私
+
+按 **⌘⇧A** 打开助手。可以选用当前选区、文档或工作区资料，沿引用跳回原文。写作修改会先展示差异，由你决定是否应用。
+
+AI 功能需要自行配置服务和 API Key。支持 OpenAI、DeepSeek、Kimi、Qwen、Gemini、Claude 及兼容端点。使用 AI 时，你选择的内容会发送给所配置的服务。API Key 保存在本机，旧钥匙串条目继续兼容。
+
+Markdown 保持纯文本格式，PDF 可以写入标准标注。为兼容旧版，本地会话目录仍使用 MarkPDF，报告快照元数据仍保存在工作区的 `.markpdf/reports/` 目录。
 
 ## 从源码构建
+
+仓库名、Xcode 项目名和 Swift 模块名保留旧标识。运行 MarkPDF 方案会生成 Figfold.app。
 
 ```bash
 # 前置：Xcode 16+，Node.js 20+（编辑器内核构建），XcodeGen
@@ -75,12 +88,14 @@ cd MarkPDF/Resources/Web && npm ci && npm run build && cd ../../..
 # 生成 Xcode 工程（.xcodeproj 不入库，由 project.yml 生成）
 xcodegen generate
 
-open MarkPDF.xcodeproj   # Cmd+R 运行
+open MarkPDF.xcodeproj   # 选择 MarkPDF scheme，按 Cmd+R 运行 Figfold.app
 ```
 
 测试：Swift 单元测试 `xcodebuild -scheme MarkPDF test`；编辑器内核测试 `cd MarkPDF/Resources/Web && npm test`。AI 链路可用 `python3 scripts/mock_ai_server.py` 本地仿真双协议（无需真实 Key）。
 
 ## 文档
+
+- [科研工作台](docs/科研工作台.md) · [模拟实验表](docs/科研工作台示例.csv) · [图标设计与源文件](docs/icon-design/README.md)
 
 - [**代码渲染测试**](docs/代码渲染测试.md) 包含多语言示例、长行、嵌套围栏和宽表。
 - [**功能说明**](docs/功能说明.md)：完整功能与快捷键手册（Markdown 语法、PDF 标注、划词翻译、AI 助手、联动、设置、已知限制）

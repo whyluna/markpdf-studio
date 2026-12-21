@@ -542,54 +542,42 @@ final class EditorStore: ObservableObject {
   }
 
   static let welcomeDocumentZH = """
-    # 欢迎使用 MarkPDF Studio
+    # Figfold 研页
 
-    按 **⌘O** 打开一个文件夹作为工作区；在左侧文件树中点击 `.md` 文件即可编辑，PDF 与图片可直接预览。
+    把论文、实验数据和报告放在同一个文件夹里，按 **⌘⇧O** 将它打开为工作区。
 
-    编辑会**自动保存**：停止输入 0.5 秒后写回磁盘（原子写入）；文件名旁的橙点表示有未落盘改动。
+    ## 从一篇论文开始
 
-    这是运行在 **WKWebView** 里的 CodeMirror 6 内核。光标进入某一行，它会显示源码；移开即渲染。
+    打开 PDF，选中一段文字并添加标注。把标注导出为 Markdown，点击笔记里的页码就能回到原文。
 
-    - 支持 **加粗**、*斜体*、~~删除线~~、`行内代码`
-    - 支持 [链接](https://github.com/whyluna/markpdf-studio)、引用、任务列表
-    - 右上角可切换 所见即所得 / 源码 / 阅读 三种模式
+    ## 用数据核对结论
 
-    ```swift
-    // 代码块语法高亮
-    let bridge = WebBridge()
-    bridge.notify(.setContent, payload: ["text": text])
-    ```
+    打开 CSV 或工作簿，筛选要比较的记录。选中数据，点击「统计」查看平均值和分位数，或在「图表与报告」里画一张图。
 
-    - [x] 内核嵌入 App
-    - [x] 文件树打开真实文档（FR-1.1）
-    - [x] 自动保存：停止输入 0.5 秒后落盘（FR-2.7）
+    ## 写下你的发现
 
-    > 明暗主题跟随系统外观自动切换。
+    点击标签栏的 **＋** 新建笔记，按 **⌘S** 选择保存位置。将图表插入报告后，源数据的变化不会自动改写已经引用的结果。
+
+    > 按 **⌘P** 快速打开文件，按 **⌘O** 查找命令。
     """
 
   static let welcomeDocumentEN = """
-    # Welcome to MarkPDF Studio
+    # Welcome to Figfold
 
-    Press **⌘O** to open a folder as your workspace. Click a `.md` file in the file tree to edit it; PDFs and images open as previews.
+    Keep your papers, data and reports in one folder. Press **⌘⇧O** to open it as a workspace.
 
-    Edits are **auto-saved**: written to disk 0.5s after you stop typing (atomic writes). An orange dot next to the file name means unsaved changes.
+    ## Start with a paper
 
-    This is a CodeMirror 6 engine running inside **WKWebView**. Move the cursor into a line to see its source; move away and it renders.
+    Select a passage in a PDF and annotate it. Export your annotations to Markdown, then click a page number in your notes to return to the original passage.
 
-    - Supports **bold**, *italic*, ~~strikethrough~~, `inline code`
-    - Supports [links](https://github.com/whyluna/markpdf-studio), quotes, and task lists
-    - Switch between WYSIWYG / Source / Reading modes in the top-right corner
+    ## Check the data
 
-    ```swift
-    // Syntax-highlighted code block
-    let bridge = WebBridge()
-    bridge.notify(.setContent, payload: ["text": text])
-    ```
+    Open a CSV file or workbook and filter the records you want to compare. Select a range to calculate averages and percentiles or plot a chart.
 
-    - [x] Engine embedded in the app
-    - [x] File tree opens real documents (FR-1.1)
-    - [x] Auto-save: flushed 0.5s after typing stops (FR-2.7)
+    ## Write up your findings
 
-    > Light/dark theme follows the system appearance.
+    Click **＋** to create a note and press **⌘S** to choose where to save it. Charts inserted into your report stay as they were until you refresh them.
+
+    > Use **⌘P** to open a file quickly or **⌘O** to find a command.
     """
 }

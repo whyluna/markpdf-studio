@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Figfold · 研页 · small sizes</title>
+  <defs>
+    <linearGradient id="ink" x1=".2" y1="0" x2=".68" y2="1">
+      <stop stop-color="#25457C"/>
+      <stop offset="1" stop-color="#07132C"/>
+    </linearGradient>
+    <linearGradient id="blue" x2="0" y2="1">
+      <stop stop-color="#2269E4"/>
+      <stop offset=".62" stop-color="#1955D4"/>
+      <stop offset="1" stop-color="#66BFFF"/>
+    </linearGradient>
+    <linearGradient id="mint">
+      <stop stop-color="#0FBFC9"/>
+      <stop offset=".66" stop-color="#4CF2D7"/>
+      <stop offset="1" stop-color="#90FFE1"/>
+    </linearGradient>
+    <linearGradient id="paper">
+      <stop stop-color="#A6D8FF"/>
+      <stop offset=".43" stop-color="white"/>
+    </linearGradient>
+  </defs>
+  <!-- Stronger contrasts, enlarged stop, open counters at 16 and 32 px. -->
+  <path fill="url(#ink)" d="M512 86C673 86 769 86 836 129C871 151 896 179 913 218C938 275 938 360 938 512S938 749 913 806C896 845 871 873 836 895C769 938 673 938 512 938S255 938 188 895C153 873 128 845 111 806C86 749 86 664 86 512S86 275 111 218C128 179 153 151 188 129C255 86 351 86 512 86Z"/>
+  <path fill="url(#blue)" d="M281 355L463 303V696Q463 742 425 757L302 821Q281 832 281 807Z"/>
+  <path fill="url(#mint)" d="M281 565Q281 512 355 497L675 441Q697 437 690 456L653 556Q642 581 607 588L380 629Q296 643 281 700Z"/>
+  <path fill="url(#paper)" d="M281 374Q281 294 370 277L774 207Q796 203 789 225L751 324Q738 355 705 362L372 420Q300 433 281 490Z"/>
+  <circle cx="644" cy="722" r="79" fill="#FFB649"/>
+</svg>

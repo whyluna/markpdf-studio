@@ -384,6 +384,9 @@ extension MarkdownEditorView {
       }
       if let initialLine = parent.initialLine {
         payload["initialLine"] = initialLine
+      } else if parent.documentID == nil && text == EditorStore.welcomeDocument {
+        // Start the built-in welcome draft below its title, without scrolling.
+        payload["welcome"] = true
       }
       return payload
     }

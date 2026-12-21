@@ -22,7 +22,7 @@ final class DefaultHandlerServiceTests: XCTestCase {
     }
   }
 
-  /// 测试宿主是 MarkPDF.app：Bundle.main 即本应用，bundleURL 可当"我是默认"样本
+  /// 测试宿主是 Figfold.app：Bundle.main 即本应用，bundleURL 可当"我是默认"样本
   private let selfURL = Bundle.main.bundleURL
   private let selfID = Bundle.main.bundleIdentifier ?? "com.whyluna.markpdf"
   private let otherApp = URL(fileURLWithPath: "/System/Applications/Preview.app")

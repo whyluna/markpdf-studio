@@ -66,8 +66,8 @@ struct SettingsView: View {
         Toggle("专注模式（高亮当前段落）", isOn: $settings.focusMode)
       }
       Section {
-        Toggle("默认用 MarkPDF 打开 Markdown 文件", isOn: defaultBinding(for: .markdown))
-        Toggle("默认用 MarkPDF 打开 PDF 文件", isOn: defaultBinding(for: .pdf))
+        Toggle("默认用 Figfold 打开 Markdown 文件", isOn: defaultBinding(for: .markdown))
+        Toggle("默认用 Figfold 打开 PDF 文件", isOn: defaultBinding(for: .pdf))
       } header: {
         Text("默认打开方式")
       } footer: {

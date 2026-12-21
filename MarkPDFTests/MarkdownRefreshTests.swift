@@ -20,6 +20,9 @@ final class MarkdownRefreshTests: XCTestCase {
     let script = #"""
       const send = (type,payload) => bridge.receive({type:"editor."+type,payload});
       const v = window.__cmView, scroller = v.scrollDOM;
+      send("setContent",{text:"# Figfold 研页\n\n正文",welcome:true});
+      if (v.state.selection.main.head !== v.state.doc.line(2).from || scroller.scrollTop !== 0)
+        throw new Error("The welcome title must be visible and outside the active line.");
       const wait = ms => new Promise(resolve => setTimeout(resolve,ms));
       const sections = Array.from({length:18}, (_,i) =>
         "| 序号 | 说明 | 状态 |\n|---|---|---|\n" +

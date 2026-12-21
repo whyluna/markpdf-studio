@@ -572,18 +572,18 @@
         }
       }
     },
-    "AI 功能会将你选中的文本或文档内容，发送到你自行配置的第三方 AI 服务（OpenAI、DeepSeek、Claude 等）。\n\nMarkPDF 自身不经过任何服务器、不收集遥测；API Key 仅保存在系统钥匙串。" : {
+    "AI 功能会将你选中的文本或文档内容，发送到你自行配置的第三方 AI 服务（OpenAI、DeepSeek、Claude 等）。\n\nFigfold 不收集遥测数据。API Key 保存在这台 Mac 上。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "AI features send your selected text or document content to the third-party AI service you configure (OpenAI, DeepSeek, Claude, etc.).\n\nMarkPDF itself runs no servers and collects no telemetry; API keys are stored only in the system Keychain."
+            "value" : "AI features send your selected text or document content to the third-party AI service you configure (OpenAI, DeepSeek, Claude, etc.).\n\nFigfold collects no telemetry. Your API key is stored on this Mac."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "AI 功能会将你选中的文本或文档内容，发送到你自行配置的第三方 AI 服务（OpenAI、DeepSeek、Claude 等）。\n\nMarkPDF 自身不经过任何服务器、不收集遥测；API Key 仅保存在系统钥匙串。"
+            "value" : "AI 功能会将你选中的文本或文档内容，发送到你自行配置的第三方 AI 服务（OpenAI、DeepSeek、Claude 等）。\n\nFigfold 不收集遥测数据。API Key 保存在这台 Mac 上。"
           }
         }
       }
@@ -4681,34 +4681,34 @@
         }
       }
     },
-    "默认用 MarkPDF 打开 Markdown 文件" : {
+    "默认用 Figfold 打开 Markdown 文件" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Open Markdown files with MarkPDF by default"
+            "value" : "Open Markdown files with Figfold by default"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "默认用 MarkPDF 打开 Markdown 文件"
+            "value" : "默认用 Figfold 打开 Markdown 文件"
           }
         }
       }
     },
-    "默认用 MarkPDF 打开 PDF 文件" : {
+    "默认用 Figfold 打开 PDF 文件" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Open PDF files with MarkPDF by default"
+            "value" : "Open PDF files with Figfold by default"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "默认用 MarkPDF 打开 PDF 文件"
+            "value" : "默认用 Figfold 打开 PDF 文件"
           }
         }
       }

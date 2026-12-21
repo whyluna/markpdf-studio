@@ -30,7 +30,7 @@ enum AIContextBuilder {
   /// 正反例 / Valid anchors 白名单（buildUserMessage 附）/ 不可答哨兵 / 句末引用位置）
   static func systemPrompt() -> String {
     """
-    You are a helpful assistant embedded in MarkPDF Studio, a Markdown + PDF reading and writing tool. \
+    You are a helpful assistant embedded in Figfold, a research workspace for PDFs, data tables and Markdown reports. \
     The user's question may include context blocks labeled [Selection] (text the user selected) and \
     [Document: name] (the current document, possibly truncated or reduced to selected sections). \
     Base document-related answers only on the provided context and tool results. \

@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Figfold · 研页</title>
+  <desc>Two folded pages form an F. An amber full stop recalls a figure label.</desc>
+  <defs>
+    <path id="tile" d="M512 100C681 100 766 100 829 140C858 159 881 184 897 216C924 271 924 348 924 512S924 753 897 808C881 840 858 865 829 884C766 924 681 924 512 924S258 924 195 884C166 865 143 840 127 808C100 753 100 676 100 512S100 271 127 216C143 184 166 159 195 140C258 100 343 100 512 100Z"/>
+    <path id="spine" d="M303 376Q303 316 357 313L477 302V674Q477 727 436 747L332 799Q303 813 303 784Z"/>
+    <path id="top" d="M303 378Q303 294 394 278L764 213Q789 209 781 232L747 325Q732 365 686 373L401 423Q319 437 303 501Z"/>
+    <path id="middle" d="M303 550Q303 495 363 484L675 429Q697 425 690 445L657 533Q645 567 606 574L400 610Q320 624 303 687Z"/>
+    <circle id="dot" cx="637" cy="701" r="65"/>
+    <clipPath id="spine-clip"><use xlink:href="#spine"/></clipPath>
+    <linearGradient id="ink" x1="0.22" x2="0.74" y1="0" y2="1">
+      <stop stop-color="#254783"/>
+      <stop offset=".43" stop-color="#142D5D"/>
+      <stop offset=".8" stop-color="#0D1A3A"/>
+      <stop offset="1" stop-color="#08132C"/>
+    </linearGradient>
+    <radialGradient id="light" cx=".16" cy="0" r=".8">
+      <stop stop-color="#709AFF" stop-opacity=".28"/>
+      <stop offset="1" stop-color="#3964DC" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="edge" x1=".5" x2=".5" y1="0" y2="1">
+      <stop stop-color="#A6CAFF" stop-opacity=".72"/>
+      <stop offset=".16" stop-color="#7798D3" stop-opacity=".25"/>
+      <stop offset=".7" stop-color="#5D7FD1" stop-opacity=".08"/>
+      <stop offset="1" stop-color="#35579E" stop-opacity=".45"/>
+    </linearGradient>
+    <linearGradient id="blue" gradientUnits="userSpaceOnUse" x1="435" y1="379" x2="374" y2="794">
+      <stop stop-color="#1464D4"/>
+      <stop offset=".24" stop-color="#4A97FF"/>
+      <stop offset=".53" stop-color="#153FD3"/>
+      <stop offset=".8" stop-color="#237CFF"/>
+      <stop offset="1" stop-color="#60C2FF"/>
+    </linearGradient>
+    <linearGradient id="curl" gradientUnits="userSpaceOnUse" x1="303" x2="474" y1="0" y2="0">
+      <stop stop-color="#07175B" stop-opacity=".62"/>
+      <stop offset=".55" stop-color="#0B2783" stop-opacity=".05"/>
+      <stop offset="1" stop-color="#D3F5FF" stop-opacity=".25"/>
+    </linearGradient>
+    <linearGradient id="paper" gradientUnits="userSpaceOnUse" x1="303" x2="768" y1="355" y2="278">
+      <stop stop-color="#7CC8FF"/>
+      <stop offset=".1" stop-color="#B5E0FF"/>
+      <stop offset=".34" stop-color="#F8FCFF"/>
+      <stop offset=".8" stop-color="#FFF"/>
+      <stop offset="1" stop-color="#E5F3FF"/>
+    </linearGradient>
+    <linearGradient id="mint" gradientUnits="userSpaceOnUse" x1="303" x2="682" y1="537" y2="469">
+      <stop stop-color="#039BAF"/>
+      <stop offset=".17" stop-color="#00C4CB"/>
+      <stop offset=".53" stop-color="#31E1CF"/>
+      <stop offset="1" stop-color="#8DFFDF"/>
+    </linearGradient>
+    <radialGradient id="amber" cx=".34" cy=".14" r=".96">
+      <stop stop-color="#FFDF88"/>
+      <stop offset=".44" stop-color="#FFC057"/>
+      <stop offset=".83" stop-color="#FF983E"/>
+      <stop offset="1" stop-color="#FA7326"/>
+    </radialGradient>
+    <linearGradient id="lip" x1=".5" x2=".5" y1="0" y2="1">
+      <stop stop-color="white" stop-opacity=".62"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="shadow" color-interpolation-filters="sRGB" x="-50%" y="-50%" width="200%" height="210%">
+      <feGaussianBlur stdDeviation="17"/>
+    </filter>
+    <filter id="fold" color-interpolation-filters="sRGB" x="-35%" y="-40%" width="170%" height="190%">
+      <feGaussianBlur stdDeviation="9"/>
+    </filter>
+  </defs>
+  <use xlink:href="#tile" fill="#021227" opacity=".30" filter="url(#shadow)" transform="translate(0 15)"/>
+  <use xlink:href="#tile" fill="url(#ink)"/>
+  <use xlink:href="#tile" fill="url(#light)" stroke="url(#edge)" stroke-width="5"/>
+  <g transform="translate(-5 9)">
+    <g filter="url(#shadow)" fill="#000827" transform="translate(0 19)" opacity=".62">
+      <use xlink:href="#spine"/>
+      <use xlink:href="#middle"/>
+      <use xlink:href="#top"/>
+      <use xlink:href="#dot"/>
+    </g>
+    <use xlink:href="#spine" fill="url(#blue)"/>
+    <use xlink:href="#spine" fill="url(#curl)"/>
+    <g clip-path="url(#spine-clip)">
+      <g filter="url(#fold)" fill="#071453" opacity=".63" transform="translate(0 13)">
+        <use xlink:href="#middle"/>
+        <use xlink:href="#top"/>
+      </g>
+    </g>
+    <use xlink:href="#middle" fill="url(#mint)" stroke="url(#lip)" stroke-width="3"/>
+    <use xlink:href="#top" fill="url(#paper)" stroke="url(#lip)" stroke-width="3"/>
+    <use xlink:href="#dot" fill="url(#amber)" stroke="url(#lip)" stroke-width="3"/>
+  </g>
+</svg>

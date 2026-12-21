@@ -440,6 +440,7 @@ Bridge.onMessage("editor.setContent", (p) => {
   // 否则 ⌘Z 会撤销「换档」本身 → 内核回退到上一文档 → 经 contentChanged + 自动保存写坏当前文件
   view.dispatch({
     changes: { from: 0, to: view.state.doc.length, insert: p.text ?? "" },
+    selection: p.welcome ? { anchor: p.text.indexOf("\n") + 1 } : undefined,
     annotations: Transaction.addToHistory.of(false),
   });
   view.dispatch({ effects: historyConf.reconfigure([]) });
