@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/whyluna/markpdf-studio/releases/download/v1.2.0/Figfold-1.2.0.dmg"><strong>下载 Figfold 1.2.0</strong></a>
-  &nbsp; · &nbsp; <a href="https://github.com/whyluna/markpdf-studio/releases/tag/v1.2.0">版本说明</a>
+  <a href="https://github.com/whyluna/figfold/releases/download/v1.2.0/Figfold-1.2.0.dmg"><strong>下载 Figfold 1.2.0</strong></a>
+  &nbsp; · &nbsp; <a href="https://github.com/whyluna/figfold/releases/tag/v1.2.0">版本说明</a>
   &nbsp; · &nbsp; <a href="docs/功能说明.md">使用手册</a>
   &nbsp; · &nbsp; <a href="docs/科研工作台.md">数据格式与限制</a>
 </p>
@@ -43,11 +43,11 @@
 
 ## 安装与升级
 
-1. 下载 [**Figfold-1.2.0.dmg**](https://github.com/whyluna/markpdf-studio/releases/download/v1.2.0/Figfold-1.2.0.dmg)。如果已安装 MarkPDF，请先保存修改并退出旧版。
+1. 下载 [**Figfold-1.2.0.dmg**](https://github.com/whyluna/figfold/releases/download/v1.2.0/Figfold-1.2.0.dmg)。如果已安装 MarkPDF，请先保存修改并退出旧版。
 2. 打开磁盘映像，把 **Figfold.app** 拖入「应用程序」，从该目录启动。
 3. 从 MarkPDF 升级时，Figfold 会沿用原来的应用标识和数据目录。确认工作区恢复后，可移走旧的 MarkPDF.app。请避免两个版本同时运行。
 
-应用使用 ad-hoc 签名，未经 Apple 公证，首次启动可能出现系统提示。可下载 [SHA-256 校验文件](https://github.com/whyluna/markpdf-studio/releases/download/v1.2.0/Figfold-1.2.0.dmg.sha256) 核对安装包。
+应用使用 ad-hoc 签名，未经 Apple 公证，首次启动可能出现系统提示。可下载 [SHA-256 校验文件](https://github.com/whyluna/figfold/releases/download/v1.2.0/Figfold-1.2.0.dmg.sha256) 核对安装包。
 
 ~~~text
 5935e4080699b75247386816958ad0db38dd2d8d7e612cb7258866b363884648  Figfold-1.2.0.dmg
@@ -73,14 +73,14 @@ Markdown 保持纯文本格式，PDF 可以写入标准标注。为兼容旧版�
 
 ## 从源码构建
 
-仓库名、Xcode 项目名和 Swift 模块名保留旧标识。运行 MarkPDF 方案会生成 Figfold.app。
+GitHub 仓库已更名为 `whyluna/figfold`。Xcode 项目、方案和 Swift 模块仍叫 `MarkPDF`，构建产物为 `Figfold.app`。
 
 ```bash
 # 前置：Xcode 16+，Node.js 20+（编辑器内核构建），XcodeGen
 brew install node xcodegen
 
-git clone git@github.com:whyluna/markpdf-studio.git
-cd markpdf-studio
+git clone git@github.com:whyluna/figfold.git
+cd figfold
 
 # 构建编辑器内核（生成 dist/editor.js；首次必须先做这一步）
 cd MarkPDF/Resources/Web && npm ci && npm run build && cd ../../..
