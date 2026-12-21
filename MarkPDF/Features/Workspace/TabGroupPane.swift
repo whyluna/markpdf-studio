@@ -37,6 +37,12 @@ struct TabGroupPane: View {
               }
             }
         }
+      case .csv:
+        let store = group.editorStore(for: tab)
+        CSVTabView(store: store,fileURL:tab.url) { [weak tabStore, weak group] in
+          if let group, tabStore?.activeGroupID != group.id { tabStore?.activeGroupID = group.id }
+        }
+        .id(store.documentKey)
       case .image:
         if let url = tab.url {
           ImagePreviewView(url: url)
@@ -75,6 +81,7 @@ private struct LoadingMarkdownTab: View {
 
 /// Markdown 标签内容：把标签自己的 EditorStore 接入内核视图
 struct MarkdownTabView: View {
+  @State private var staleSources:[String]=[]
   @ObservedObject var store: EditorStore
   @Environment(\.colorScheme) private var colorScheme
   @EnvironmentObject private var stateStore: WorkspaceStateStore
@@ -141,6 +148,28 @@ struct MarkdownTabView: View {
         }
       }
     )
+    .safeAreaInset(edge:.top, spacing:0) {
+      if let path=staleSources.first {
+        HStack {
+          Image(systemName:"clock.arrow.circlepath")
+          Text("源数据已变化或不可用，报告保留上次快照。")
+          Spacer()
+          if let root=workspaceStore.root?.id ?? store.currentFileURL?.deletingLastPathComponent() {
+            let url=root.appendingPathComponent(path)
+            if (try? TableReport.relative(url,root:root))==path && FileManager.default.fileExists(atPath:url.path) {
+              Button("打开源表"){ tabStore.open(url:url) }.help("在“图表与报告”中手动刷新")
+            }
+          }
+          Button {staleSources=[]} label:{Image(systemName:"xmark")}.buttonStyle(.plain)
+        }.font(.caption).padding(8).background(.bar)
+      }
+    }
+    .task(id:store.loadGeneration) {
+      guard let url=store.currentFileURL,store.text.contains("<!-- markpdf:") else{return}
+      let root=workspaceStore.root?.id ?? url.deletingLastPathComponent()
+      let stale=await Task.detached { TableReport.stale(url,root:root) }.value
+      if !Task.isCancelled {staleSources=stale}
+    }
     // 文件读写失败提示（NFR-5）：打开失败 / 自动保存失败均经 lastError 上报
     .alert(
       "文件操作失败",

@@ -18,14 +18,20 @@ struct StatusBarView: View {
       } else if let tab = tabStore.activeGroup.activeTab, activeKind == .image {
         Text(tab.title)
       }
-      if let editor = tabStore.activeEditorStore {
-        MarkdownSaveIndicator(store: editor)
+      if let editor = tabStore.activeTextStore {
+        if activeKind == .csv {
+          CSVSaveIndicator(store: editor, session: editor.csvSession)
+        } else {
+          TextSaveIndicator(store: editor)
+        }
       }
       Spacer()
       switch activeKind {
       case .pdf:
         Text("PDF · 阅读")
         zoomControls(scale: pdfStore.scale, onZoomIn: pdfStore.zoomIn, onZoomOut: pdfStore.zoomOut)
+      case .csv:
+        if let store = tabStore.activeCSVStore { CSVStatus(session: store.csvSession) }
       case .image:
         Text("图片 · 查看")
         zoomControls(scale: imageStore.scale, onZoomIn: imageStore.zoomIn, onZoomOut: imageStore.zoomOut)
@@ -36,7 +42,7 @@ struct StatusBarView: View {
           Text("Markdown · 所见即所得")
         }
       }
-      Text("UTF-8")
+      if activeKind != .csv { Text("UTF-8") }
     }
     .font(.caption)
     .foregroundStyle(.secondary)
@@ -98,7 +104,32 @@ private struct MarkdownStatusView: View {
   }
 }
 
-private struct MarkdownSaveIndicator: View {
+private struct CSVStatus: View {
+  @ObservedObject var session: CSVSession
+  var body: some View {
+    HStack(spacing: 10) {
+      Text("\(session.format) · \(session.rows) 行 × \(session.columns) 列").monospacedDigit()
+      Button(action: session.zoomOut) { Image(systemName: "minus") }.help("缩小")
+      Button(action: session.resetZoom) { Text("\(Int((session.scale * 100).rounded()))%").monospacedDigit().frame(width: 42) }
+        .help("实际大小")
+      Button(action: session.zoomIn) { Image(systemName: "plus") }.help("放大")
+    }.buttonStyle(.plain)
+  }
+}
+
+private struct CSVSaveIndicator: View {
+  let store: EditorStore
+  @ObservedObject var session: CSVSession
+  var body: some View {
+    if session.editing {
+      Label("正在编辑", systemImage: "pencil")
+    } else {
+      TextSaveIndicator(store: store)
+    }
+  }
+}
+
+private struct TextSaveIndicator: View {
   @ObservedObject var store: EditorStore
   var body: some View {
     if store.isLoading { Text("正在打开…") }
@@ -106,7 +137,7 @@ private struct MarkdownSaveIndicator: View {
       Label("未保存", systemImage: "circle.fill").foregroundStyle(.orange)
     } else if store.currentFileURL != nil {
       Label("已保存", systemImage: "checkmark")
-    } else { Text("草稿") }
+    } else if store.lastError == nil { Text("草稿") }
   }
 }
 

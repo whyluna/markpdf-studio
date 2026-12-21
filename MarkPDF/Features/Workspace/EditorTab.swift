@@ -18,6 +18,7 @@ struct EditorTab: Equatable, Identifiable {
   var iconName: String {
     switch kind {
     case .markdown: "doc.text"
+    case .csv: "tablecells"
     case .pdf: "doc.richtext"
     case .image: "photo"
     default: "doc"

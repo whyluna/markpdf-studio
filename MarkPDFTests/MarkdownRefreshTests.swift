@@ -202,6 +202,8 @@ final class MarkdownRefreshTests: XCTestCase {
     let result = try XCTUnwrap(html, session.failureReason ?? "No export response")
     let images = result.components(separatedBy: "<img ").dropFirst().map { String($0.prefix(90)) }
     XCTAssertTrue(result.contains("data:image/png;base64,"), "images: \(images)")
+    XCTAssertFalse(result.contains("class=\"cm-image-frame\""))
+    XCTAssertFalse(result.contains("class=\"cm-image-edit\""))
     XCTAssertTrue(result.contains("data:font/woff2;base64,"))
     XCTAssertTrue(result.contains("MarkPDF Mono"))
     XCTAssertTrue(result.contains("SIL OPEN FONT LICENSE"))

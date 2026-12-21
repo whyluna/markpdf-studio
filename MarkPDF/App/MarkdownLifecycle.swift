@@ -10,18 +10,24 @@ extension WindowSession {
     alert.runModal()
   }
 
-  func saveActiveMarkdown() {
-    guard let store = tabStore.activeEditorStore else { return }
+  func saveActiveDocument() {
+    guard let store = tabStore.activeTextStore, !store.isLoading else { return }
+    if tabStore.activeCSVStore != nil && store.currentFileURL == nil && store.trashedFileURL == nil { return }
     Task { @MainActor in
       guard await store.refreshFromKernel() else { return showSyncFailure() }
-      if store.currentFileURL == nil || !store.flushPendingSave() { _ = saveAs(store) }
+      if store.currentFileURL != nil {
+        if await store.saveDocument() {return}
+        if store.tableFile?.pages != nil {return}
+      }
+      _ = saveAs(store)
     }
   }
 
   private func saveAs(_ store: EditorStore) -> Bool {
     let panel = NSSavePanel()
-    panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
-    panel.nameFieldStringValue = String(localized: "未命名") + ".md"
+    let ext = store.tableFile?.format ?? "md"
+    panel.allowedContentTypes = [UTType(filenameExtension: ext) ?? .data]
+    panel.nameFieldStringValue = String(localized: "未命名") + "." + ext
     panel.directoryURL = store.currentFileURL?.deletingLastPathComponent() ?? workspaceStore.root?.id
     guard panel.runModal() == .OK, let url = panel.url,
       let group = tabStore.groups.first(where: { $0.editorStores.values.contains { $0 === store } })
@@ -47,7 +53,7 @@ extension WindowSession {
   private func canClose(_ store: EditorStore) async -> Bool {
     guard await store.refreshFromKernel() else { showSyncFailure(); return false }
     if !store.hasUnsavedChanges { return true }
-    if store.currentFileURL != nil && store.flushPendingSave() { return true }
+    if store.currentFileURL != nil, await store.saveDocument() { return true }
     let alert = NSAlert()
     alert.messageText = String(localized: "要保存对文档所做的更改吗？")
     alert.informativeText = store.lastError ?? String(localized: "如果不保存，这些更改将丢失。")
@@ -56,7 +62,7 @@ extension WindowSession {
     alert.addButton(withTitle: String(localized: "不保存"))
     switch alert.runModal() {
     case .alertFirstButtonReturn: return saveAs(store)
-    case .alertThirdButtonReturn: return true
+    case .alertThirdButtonReturn: store.tableFile?.pages?.discard(); return true
     default: return false
     }
   }

@@ -27,9 +27,15 @@
     "@codemirror/search": "6.5.11",
     "@codemirror/state": "6.7.1",
     "@codemirror/view": "6.43.6",
+    "@e965/xlsx": "0.20.3",
     "@fontsource-variable/jetbrains-mono": "5.3.1",
     "@lezer/highlight": "1.2.3",
+    "fflate": "0.8.4",
+    "fzstd": "0.1.1",
+    "hyparquet": "1.35.2",
+    "hyparquet-compressors": "1.1.5",
     "katex": "0.18.1",
+    "lossless-json": "4.3.4",
     "mermaid": "^11.16.1"
   },
   "devDependencies": {

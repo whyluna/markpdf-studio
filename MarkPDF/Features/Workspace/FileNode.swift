@@ -1,12 +1,13 @@
 import Foundation
 
 /// 工作区文件树节点（FR-1.1）。
-/// 树中只保留目录与受支持文件（Markdown / PDF / 图片），其余在扫描阶段过滤。
+/// 树中只保留目录与受支持文件（Markdown / PDF / CSV / 图片），其余在扫描阶段过滤。
 struct FileNode: Identifiable, Hashable {
   /// 文件类别
   enum Kind: String, Hashable {
     case folder
     case markdown
+    case csv
     case pdf
     case image
     case other
@@ -16,6 +17,7 @@ struct FileNode: Identifiable, Hashable {
       switch self {
       case .folder: return "folder.fill"
       case .markdown: return "doc.text"
+      case .csv: return "tablecells"
       case .pdf: return "doc.richtext"
       case .image: return "photo"
       case .other: return "doc"
@@ -42,6 +44,7 @@ struct FileNode: Identifiable, Hashable {
   /// 按扩展名归类；目录由调用方传入 isDirectory 判定
   static func kind(for url: URL, isDirectory: Bool) -> Kind {
     if isDirectory { return .folder }
+    if TableFile.accepts(url) { return .csv }
     switch url.pathExtension.lowercased() {
     case "md", "markdown", "mdown", "mkd":
       return .markdown

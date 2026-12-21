@@ -10,6 +10,7 @@ import { t } from "./strings.js";
 import { customAnchorAt, scanExtended, scanMath, scanHighlights } from "./extended.js";
 import { documentFeatures, DisclosureWidget } from "./research.js";
 import { CodeWidget, widgetHeightCache, columnMetrics, button, copyText } from "./blocks.js";
+import { ImageWidget } from "./images.js";
 import { EMOJI_MAP } from "./emoji-map.js";
 
 /* ---------- 小部件 ---------- */
@@ -279,133 +280,6 @@ class FootnoteBackRefWidget extends WidgetType {
       jumpToLine(view, this.refLine);
     });
     return el;
-  }
-}
-
-// 渲染态图片（FR-2.3）：光标不在行内时把 ![alt](src) 替换为真实图片；双击进入源码编辑。
-// 尺寸语法（P2-1）：Obsidian `![alt|300](a.png)` / `![alt|300x200](…)` 与
-// Typora `![alt](a.png =300x200)`（=300 宽、=x200 高）——解析层在 Image 节点处理，
-// 此处只收解析结果。单击 → lightbox 放大查看（见 toDOM）
-class ImageWidget extends WidgetType {
-  constructor(src, alt, width, height) {
-    super();
-    this.src = src; // 已解析为 markpdf-file:// 绝对地址（尺寸后缀已剥离）
-    this.alt = alt;
-    this.width = width; // 数值 pt 或 undefined（保持原始尺寸）
-    this.height = height;
-  }
-  eq(o) {
-    return o.src === this.src && o.alt === this.alt && o.width === this.width && o.height === this.height;
-  }
-  toDOM(view) {
-    let el;
-    if (!this.src) {
-      el = document.createElement("span");
-      el.className = "cm-image-broken";
-      el.textContent = `🖼 ${this.alt || t("imageFallbackAlt")}${t("imageDraftUnsupported")}`;
-    } else {
-      el = document.createElement("img");
-      el.className = "cm-rendered-image";
-      el.originalSource = this.src;
-      el.src = this.src;
-      el.alt = this.alt;
-      if (this.width != null) el.style.width = `${this.width}px`;
-      if (this.height != null) el.style.height = `${this.height}px`;
-      // 加载完成后让 CM 重测行高：异步加载前按单行估计、加载后图片撑高行，
-      // CM 的 ResizeObserver 不感知内容高度变化，不主动重测会留下高度差（滚动跳变）
-      el.onload = () => view.requestMeasure();
-      el.onerror = () => {
-        // WKWebView 偶发丢弃 markpdf-file:// 的首次子资源请求（换档重渲染后必成功
-        // 的实测结论）：自动重发一次，仍失败才降级提示
-        if (!el.dataset.retried) {
-          el.dataset.retried = "1";
-          const src = el.src;
-          el.src = "";
-          setTimeout(() => {
-            el.src = src;
-          }, 250);
-          return;
-        }
-        const span = document.createElement("span");
-        span.className = "cm-image-broken";
-        span.textContent = `🖼 ${t("imageLoadFailed")}${this.alt || this.src}`;
-        el.replaceWith(span);
-      };
-      // 单击 → lightbox 放大（P2-1b）；alt 里有尺寸语法时 caption 显示剥离后的文本
-      el.addEventListener("click", (e) => {
-        e.preventDefault();
-        openLightbox(this.src, this.alt);
-      });
-    }
-    // 双击 → 光标落到图片语法处，显露源码进入编辑（位置由 posAtDOM 实时解析，不怕上文编辑偏移）
-    el.addEventListener("dblclick", (e) => {
-      e.preventDefault();
-      const pos = view.posAtDOM(el);
-      view.dispatch({ selection: { anchor: pos } });
-      view.focus();
-    });
-    return el;
-  }
-  ignoreEvent() {
-    return false;
-  }
-}
-
-// 图片放大查看（P2-1b）：全屏遮罩 + 居中原尺寸，滚轮缩放（0.2–5×），
-// 点遮罩/ESC 关闭。挂在 body 上（脱离编辑器 DOM，不受 CM 重建影响）；
-// 导出的静态 HTML 只有 innerHTML 快照，监听器不随行——交互属 App 内体验
-let lightboxEl = null;
-let lightboxScale = 1;
-function openLightbox(src, alt) {
-  closeLightbox();
-  const overlay = document.createElement("div");
-  overlay.className = "cm-lightbox";
-  const img = document.createElement("img");
-  img.src = src;
-  img.alt = alt ?? "";
-  img.draggable = false;
-  const caption = alt ? document.createElement("div") : null;
-  if (caption) {
-    caption.className = "cm-lightbox-caption";
-    caption.textContent = alt;
-  }
-  lightboxScale = 1;
-  overlay.append(img);
-  if (caption) overlay.append(caption);
-  overlay.addEventListener("click", (e) => {
-    if (e.target === overlay || e.target === caption) closeLightbox();
-  });
-  overlay.addEventListener("wheel", (e) => {
-    e.preventDefault();
-    // 缩放步进按事件来源分档：鼠标滚轮一格明显步进；触控板捏合（ctrl+wheel，
-    // 高频小步事件）用更细步长，用户定档：滚轮 6%、捏合 5%
-    const perEvent = e.ctrlKey ? 1.05 : 1.06;
-    const step = e.deltaY < 0 ? perEvent : 1 / perEvent;
-    lightboxScale = Math.min(5, Math.max(0.2, lightboxScale * step));
-    img.style.transform = `scale(${lightboxScale})`;
-  }, { passive: false });
-  // 双击图片：复位到 1×
-  img.addEventListener("dblclick", (e) => {
-    e.stopPropagation();
-    lightboxScale = 1;
-    img.style.transform = "scale(1)";
-  });
-  const onKey = (e) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      closeLightbox();
-    }
-  };
-  overlay.addEventListener("keydown", onKey);
-  document.body.append(overlay);
-  overlay.tabIndex = -1;
-  overlay.focus();
-  lightboxEl = overlay;
-}
-function closeLightbox() {
-  if (lightboxEl) {
-    lightboxEl.remove();
-    lightboxEl = null;
   }
 }
 
@@ -1127,6 +1001,27 @@ function buildDecorations(state, alwaysRender, ext) {
     decos.push({ from, to: from, deco: Decoration.widget({ widget, side: 1 }) });
   };
 
+  function renderImage(node) {
+    const {from, to} = node;
+    // An initial caret before the very first image or text elsewhere on its
+    // line should not hide it. Only a caret inside the token edits its source.
+    if (!alwaysRender && state.selection.ranges.some(r => r.head > from && r.head < to)) {
+      addMark(from, to, "cm-image");
+      return;
+    }
+    let src = urlOf(node, state.doc, ext.refs);
+    if (!src) return;
+    const raw = state.doc.sliceString(from, to);
+    let alt = (/^!\[([^\]]*)\]/.exec(raw) || [])[1] ?? "";
+    const suffix = /\s+=\s*(\d+)?x?(\d+)?\s*$/.exec(src);
+    const altSize = /\|(\d+)(?:x(\d+))?\s*$/.exec(alt);
+    if (suffix) src = src.slice(0, suffix.index);
+    if (altSize) alt = alt.slice(0, altSize.index).trimEnd();
+    const width = Number(altSize?.[1] || suffix?.[1]) || undefined;
+    const height = Number(altSize?.[2] || suffix?.[2]) || undefined;
+    addWidgetReplace(from, to, new ImageWidget(resolveImageURL(src), alt, width, height, alwaysRender));
+  }
+
   // active 判定：阅读模式（alwaysRender）下永不显露源码
   const isLineActive = (pos) => !alwaysRender && lineActive(state, pos);
   const isRangeActive = (from, to) => !alwaysRender && rangeActive(state, from, to);
@@ -1351,7 +1246,10 @@ function buildDecorations(state, alwaysRender, ext) {
             : autoURL(name === "URL" ? raw : raw.slice(1, -1));
           if (!url) return false;
           decos.push({ from, to, deco: Decoration.mark({ class: "cm-link", attributes: { "data-link-url": url } }) });
-          if (!isRangeActive(state.doc.lineAt(from).from, state.doc.lineAt(to).to)) {
+          const linkedImages = node.node.getChildren("Image");
+          for (const image of linkedImages) renderImage(image);
+          if (linkedImages.length ? !isRangeActive(from + 1, to - 1)
+            : !isRangeActive(state.doc.lineAt(from).from, state.doc.lineAt(to).to)) {
             const dest = linkDestination(node.node, state.doc) ?? node.node.getChild("LinkLabel");
             if (dest) addHide(dest.from, dest.to);
             for (let c = node.node.firstChild; c && c.from < (dest?.from ?? to); c = c.nextSibling) {
@@ -1384,40 +1282,7 @@ function buildDecorations(state, alwaysRender, ext) {
         }
 
         case "Image": {
-          // 光标不在行内 → 替换为真实图片（FR-2.3）；在场或无 src → 退化隐藏标记
-          if (!isLineActive(from)) {
-            let src = urlOf(node.node, state.doc, ext.refs) ?? "";
-            for (let c = node.node.firstChild; c; c = c.nextSibling) {
-              if (c.name === "URL") src = state.doc.sliceString(c.from, c.to);
-            }
-            if (src) {
-              const raw = state.doc.sliceString(from, to);
-              let alt = (/^!\[([^\]]*)\]/.exec(raw) || [])[1] ?? "";
-              // 尺寸语法（P2-1）：先剥 Typora 的 URL 尾缀 ` =WxH`，再剥 Obsidian 的 alt 尾缀 `|W[xH]`
-              let width;
-              let height;
-              const tm = /\s+=\s*(\d+)?x?(\d+)?\s*$/.exec(src);
-              if (tm) {
-                src = src.slice(0, tm.index);
-                if (tm[1]) width = Number(tm[1]);
-                if (tm[2]) height = Number(tm[2]);
-              }
-              const om = /\|(\d+)(?:x(\d+))?\s*$/.exec(alt);
-              if (om) {
-                alt = alt.slice(0, om.index).trimEnd();
-                width = Number(om[1]);
-                if (om[2]) height = Number(om[2]);
-              }
-              addWidgetReplace(from, to, new ImageWidget(resolveImageURL(src), alt, width, height));
-              return false;
-            }
-          }
-          addMark(from, to, "cm-image");
-          for (let c = node.node.firstChild; c; c = c.nextSibling) {
-            if ((c.name === "LinkMark" || c.name === "URL") && !isLineActive(c.from)) {
-              addHide(c.from, c.to);
-            }
-          }
+          renderImage(node.node);
           return false;
         }
 

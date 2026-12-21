@@ -101,7 +101,12 @@ final class WindowCoordinator: ObservableObject {
     guard let index = sessions.firstIndex(where: { $0 === session }) else { return }
     let lastClosedWindow = sessions.count == 1 ? restorableWindow(for: session) : nil
     sessions.remove(at: index)
+    session.coordinator = nil
+    session.workspaceStore.stopScanning()
     publishOpenWindows(lastClosedWindow: lastClosedWindow)
+    // The window's own flush ran before unregistering. Persist the updated
+    // window list as well, including when closing the very last window.
+    snapshotStore?.flush()
     // 最后一个窗口关闭：清掉待领任务（滞留任务会被日后无关的新窗领走，
     // 开出用户没点过的工作区）。openNewWindow 动作保留（见属性注释）——
     // 零活窗时 Finder 双击文件仍要能开窗
@@ -130,8 +135,10 @@ final class WindowCoordinator: ObservableObject {
     if let rootPath = session.stateStore.currentRootPath {
       return .workspace(rootPath: rootPath)
     }
-    guard let file = session.tabStore.activeGroup.activeTab?.url else { return nil }
-    return .standaloneFile(path: Self.normalize(file))
+    if let file = session.tabStore.activeGroup.activeTab?.url {
+      return .standaloneFile(path: Self.normalize(file))
+    }
+    return session.workspaceStore.folderToReauthorize.map { .workspace(rootPath: $0.path) }
   }
 
   /// 退出前兜底：定格窗口清单（此后关窗不再改写）+ 逐窗口落盘

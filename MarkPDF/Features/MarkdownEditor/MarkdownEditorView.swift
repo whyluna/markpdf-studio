@@ -206,6 +206,21 @@ struct MarkdownEditorView: NSViewRepresentable {
         coordinator?.saveImage(payload: payload, id: id)
       }
     }
+    bridge.on(.previewImages) { [weak coordinator = context.coordinator, weak webView] payload, _ in
+      MainActor.assumeIsolated {
+        guard let coordinator, let webView, payload["session"] as? String == coordinator.session else { return }
+        coordinator.imagePreview.present(payload, from: webView, roots: coordinator.schemeHandler.allowedRoots()) {
+          [weak coordinator] in
+          coordinator?.bridge.notify(.closeImagePreview)
+        }
+      }
+    }
+    bridge.on(.imageMenu) { [weak coordinator = context.coordinator] payload, _ in
+      MainActor.assumeIsolated {
+        guard let coordinator, payload["session"] as? String == coordinator.session else { return }
+        coordinator.imagePreview.showMenu(payload, roots: coordinator.schemeHandler.allowedRoots())
+      }
+    }
     // ⌘+点击链接：http/https 用默认浏览器打开；文件回链（FR-5.3）解析后打开标签
     bridge.on(.openLink) { [weak coordinator = context.coordinator] payload, _ in
       guard let urlString = payload["url"] as? String else { return }
@@ -267,6 +282,7 @@ struct MarkdownEditorView: NSViewRepresentable {
 
   static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
     // 先告知宿主「无活体消费者」：队列里未消费的回调型请求立即失败回调，不悬挂调用方
+    coordinator.imagePreview.close()
     coordinator.parent.onKernelConsumerChanged?(false)
     // 销毁前兜底取回内核全文（FR-2.7）：内核 300ms 防抖窗口内未上报的尾巴，
     // 取回后与宿主文本比对，不同则以内核为准走正常 contentDidChange（含自动保存）
@@ -282,6 +298,7 @@ extension MarkdownEditorView {
   final class Coordinator {
     var parent: MarkdownEditorView
     let bridge = WebBridge()
+    let imagePreview = MarkdownImagePreview()
     /// markpdf-file 协议处理器（FR-2.3 图片供给）
     let schemeHandler = LocalFileSchemeHandler()
 
@@ -361,7 +378,7 @@ extension MarkdownEditorView {
 
     /// setContent 载荷：文本 + 文档基准目录（图片相对路径解析，FR-2.3）+ 恢复编辑行（FR-1.6）
     private func contentPayload(_ text: String) -> [String: Any] {
-      var payload: [String: Any] = ["text": text, "session": session]
+      var payload: [String: Any] = ["text": text, "session": session, "nativeImages": true]
       if let baseURL = parent.documentID?.deletingLastPathComponent().absoluteString {
         payload["baseURL"] = baseURL
       }
@@ -375,6 +392,7 @@ extension MarkdownEditorView {
     func pushModeAndThemeIfNeeded() {
       guard isReady else { return }
       if lastPushedMode != parent.mode {
+        imagePreview.close()
         bridge.notify(.setMode, payload: ["mode": parent.mode.rawValue])
         lastPushedMode = parent.mode
       }
@@ -476,6 +494,7 @@ extension MarkdownEditorView {
     /// 外部载入新文档（打开文件时使用）；整体替换内容并重置内核撤销栈（换档即重置，防跨档 ⌘Z 串档）
     func loadDocument(_ text: String) {
       guard isReady else { return }
+      imagePreview.close()
       session = UUID().uuidString
       bridge.notify(.setContent, payload: contentPayload(text))
     }

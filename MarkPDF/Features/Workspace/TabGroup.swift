@@ -30,6 +30,11 @@ final class TabGroup: ObservableObject, Identifiable {
     return editorStore(for: tab)
   }
 
+  var activeCSVStore: EditorStore? {
+    guard let tab = activeTab, tab.kind == .csv else { return nil }
+    return editorStore(for: tab)
+  }
+
   /// body 期兜底已派发、待注册的 store（同一 runloop 内复用同一实例，避免重复创建导致视图与字典分叉）
   private var pendingFallbackStores: [EditorTab.ID: EditorStore] = [:]
 
@@ -67,9 +72,9 @@ final class TabGroup: ObservableObject, Identifiable {
 
   /// 动作阶段预建编辑状态（open/restore/attach/fileDidMove 调用）：
   /// 建 store 会发布 editorStores，必须在动作阶段完成，不能落在视图 body 求值期。
-  /// 仅 md 标签需要编辑状态（pdf/图片无 EditorStore，与此前惰性创建的口径一致）
+  /// MD 和 CSV 共用磁盘保存、外部变更检测与关闭保护。
   func prepareStore(for tab: EditorTab) {
-    guard tab.kind == .markdown, editorStores[tab.id] == nil else { return }
+    guard tab.kind == .markdown || tab.kind == .csv, editorStores[tab.id] == nil else { return }
     editorStores[tab.id] = makeStore(for: tab)
   }
 
@@ -97,7 +102,7 @@ final class TabGroup: ObservableObject, Identifiable {
   func adopt(_ store: EditorStore, at url: URL) {
     guard let index = tabs.firstIndex(where: { editorStores[$0.id] === store }) else { return }
     let previous = tabs[index].id
-    let replacement = EditorTab(url: url, kind: .markdown)
+    let replacement = EditorTab(url: url, kind: tabs[index].kind)
     editorStores[previous] = nil
     editorStores[replacement.id] = store
     tabs[index] = replacement
@@ -220,7 +225,7 @@ final class TabGroup: ObservableObject, Identifiable {
       let newKind = FileNode.kind(for: newTabURL, isDirectory: false)
       tabs[index] = EditorTab(url: newTabURL, kind: newKind)
       // 重命名为 md（如 png → md）：动作阶段补建编辑状态（body 期不建 store）
-      if newKind == .markdown, editorStores[newTabURL.path] == nil {
+      if newKind == .markdown || newKind == .csv, editorStores[newTabURL.path] == nil {
         editorStores[newTabURL.path] = makeStore(for: tabs[index])
       }
       // 激活标签的 id 也随路径迁移（否则 activeTab 解析不到，内容区变空白）

@@ -194,6 +194,46 @@ final class WorkspaceStateStoreTests: XCTestCase {
   }
 
   @MainActor
+  func testBookmarkFailureKeepsWorkspaceAcrossReopenAndOffersReauthorizationAfterRestart() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let path = folder.standardizedFileURL.path
+    let file = folder.appendingPathComponent("实验.csv")
+    try Data("id,value\n001,2".utf8).write(to: file)
+    let failing = WorkspaceSnapshotStore(defaults: defaults) { _ in throw CocoaError(.fileReadNoPermission) }
+    let state = WorkspaceStateStore(snapshotStore: failing)
+    let tabs = TabStore()
+    state.switchWorkspace(to: folder, workspaceStore: WorkspaceStore(watcher: NoopWatcher()), tabStore: tabs)
+    tabs.open(url: file)
+    state.tabsDidChange(groups: tabs.groups, activeGroupID: tabs.activeGroupID)
+    failing.recordOpenWindows([], lastClosedWindow: .workspace(rootPath: path))
+    failing.flush()
+    XCTAssertNil(failing.state.bookmarks[path])
+    XCTAssertEqual(failing.windowsToRestore(), [.workspace(rootPath: path)])
+
+    let warm = WorkspaceStateStore(snapshotStore: failing)
+    warm.restoreWorkspace(into: WorkspaceStore(watcher: NoopWatcher()), rootPath: path)
+    XCTAssertEqual(warm.currentRootPath, path)
+
+    let fresh = WorkspaceSnapshotStore(defaults: defaults)
+    XCTAssertEqual(fresh.windowsToRestore(), [.workspace(rootPath: path)])
+    let cold = WorkspaceStateStore(snapshotStore: fresh)
+    let newTabs = TabStore()
+    let workspace = WorkspaceStore(watcher: NoopWatcher())
+    cold.restoreWorkspace(into: workspace, rootPath: path)
+    cold.restoreTabs(into: newTabs)
+    XCTAssertNil(cold.currentRootPath)
+    XCTAssertNil(workspace.root)
+    XCTAssertEqual(workspace.folderToReauthorize?.path, path)
+    XCTAssertNil(newTabs.activeGroup.activeTab?.url)
+    cold.switchWorkspace(to: folder, workspaceStore: workspace, tabStore: newTabs)
+    XCTAssertNil(workspace.folderToReauthorize)
+    XCTAssertEqual(newTabs.activeGroup.activeTab?.url?.path, file.path)
+    XCTAssertNotNil(fresh.state.bookmarks[path])
+  }
+
+  @MainActor
   func testFailedWorkspaceRestoreDoesNotReopenItsTabs() {
     let shared = WorkspaceSnapshotStore(defaults: defaults)
     let root = "/tmp/old-workspace"

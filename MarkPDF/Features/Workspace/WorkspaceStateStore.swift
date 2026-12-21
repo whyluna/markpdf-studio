@@ -84,13 +84,9 @@ final class WorkspaceStateStore: ObservableObject {
       let key = slotKey(for: root)
       currentRootPath = key
       store.state.lastRootPath = key
-      if let bookmark = try? root.bookmarkData(
-        options: .withSecurityScope,
-        includingResourceValuesForKeys: nil,
-        relativeTo: nil
-      ) {
-        // 逐工作区书签（v1.5）：重启可恢复多个工作区窗口
-        store.state.bookmarks[key] = bookmark
+      // Rescans, folder disclosure and AI panel changes do not renew access.
+      if store.state.bookmarks[key] == nil && store.sessionFolders[key] == nil {
+        store.rememberFolder(root, for: key)
       }
       var ws = store.state.workspaces[key] ?? WorkspaceSnapshot()
       ws.collapsedFolders = collapsedFolders.map(\.path).sorted()
@@ -135,24 +131,35 @@ final class WorkspaceStateStore: ObservableObject {
   /// rootPath 为 nil 时恢复最后使用的工作区；无对应书签则回退 v1 旧单书签（解析后收敛进多书签表）
   func restoreWorkspace(into workspaceStore: WorkspaceStore, rootPath: String? = nil) {
     let targetPath = rootPath ?? store.state.lastRootPath
-    let bookmark = targetPath.flatMap { store.state.bookmarks[$0] } ?? store.state.rootBookmark
-    guard let bookmark else { return }
+    let bookmark = if let targetPath { store.state.bookmarks[targetPath] } else { store.state.rootBookmark }
     var isStale = false
-    guard let url = try? URL(
-      resolvingBookmarkData: bookmark,
-      options: .withSecurityScope,
-      relativeTo: nil,
-      bookmarkDataIsStale: &isStale
-    ), url.startAccessingSecurityScopedResource() else {
-      Logger.workspace.error("工作区 bookmark 恢复失败（授权失效或文件夹已移动）")
+    let url: URL
+    if let targetPath, let live = store.sessionFolders[targetPath] {
+      // The user already picked this folder in the still-running app.
+      url = live
+    } else if let bookmark,
+      let resolved = try? URL(
+        resolvingBookmarkData: bookmark,
+        options: [.withSecurityScope, .withoutUI],
+        relativeTo: nil,
+        bookmarkDataIsStale: &isStale
+      ), resolved.startAccessingSecurityScopedResource()
+    {
+      url = resolved
+      accessedRootURL = resolved
+    } else {
+      if let targetPath, store.state.workspaces[targetPath] != nil {
+        let folder = URL(fileURLWithPath: targetPath, isDirectory: true)
+        if !Self.isInTrash(folder) { workspaceStore.folderToReauthorize = folder }
+        Logger.workspace.error("工作区授权不可用，等待用户重新选择文件夹")
+      }
       return
     }
     guard !Self.isInTrash(url), (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
-      url.stopAccessingSecurityScopedResource()
+      accessedRootURL?.stopAccessingSecurityScopedResource()
+      accessedRootURL = nil
       return
     }
-    // 不调用 stopAccessing：访问权需保持到进程结束（扫描/监听/文件操作都依赖它）
-    accessedRootURL = url
     let key = slotKey(for: url)
     // 根被改名/移动：书签按文件 ID 解析到新路径，与查找用的存储键不一致 →
     // 槽位整体迁移（现场/书签/光标行/窗口清单），外部存储经钩子一起平移
@@ -165,11 +172,12 @@ final class WorkspaceStateStore: ObservableObject {
     // nil root 路过 workspaceDidChange——在此登记目标，root 到达前的路过事件一律忽略
     pendingRestorePath = key
     // 格式收敛：v1 单书签解析出真实路径后归入多书签表
-    if store.state.bookmarks[key] == nil {
+    if let bookmark, store.state.bookmarks[key] == nil {
       store.state.bookmarks[key] = bookmark
       store.state.rootBookmark = nil
       store.schedulePersist()
     }
+    if isStale { store.rememberFolder(url, for: key) }
     migrateLegacySnapshotIfNeeded(forRoot: key)
     workspaceStore.openFolder(url)
     let ws = store.state.workspaces[key]
@@ -215,7 +223,7 @@ final class WorkspaceStateStore: ObservableObject {
 
   // MARK: - 切换工作区
 
-  /// 切换工作区（⌘O 打开新文件夹）：旧现场已随 tabsDidChange 增量入槽 →
+  /// 切换工作区（⌘⇧O 打开新文件夹）：旧现场已随 tabsDidChange 增量入槽 →
   /// 落盘未保存编辑 → 打开新文件夹 → 恢复新工作区自己的标签现场（无记录则空白草稿）。
   /// 重开当前工作区为 no-op（不清空标签）。
   func switchWorkspace(to url: URL, workspaceStore: WorkspaceStore, tabStore: TabStore) {
@@ -228,16 +236,13 @@ final class WorkspaceStateStore: ObservableObject {
     currentRootPath = target.path
     store.state.lastRootPath = target.path
     pendingSwitchPath = target.path
+    let ws = store.state.workspaces[target.path] ?? WorkspaceSnapshot()
+    store.state.workspaces[target.path] = ws
+    store.rememberFolder(url, for: target.path)
     workspaceStore.openFolder(target)
-    if let ws = store.state.workspaces[target.path] {
-      workspaceStore.collapsedFolders = Set(ws.collapsedFolders.map { URL(fileURLWithPath: $0) })
-      workspaceStore.isAIAssistantPresented = ws.aiAssistantVisible ?? false
-      tabStore.replaceAll(tabStates: ws.groups, activeTabPaths: ws.activeTabs, activeGroupIndex: ws.activeGroup)
-    } else {
-      workspaceStore.collapsedFolders = []
-      workspaceStore.isAIAssistantPresented = false
-      tabStore.replaceAll(tabStates: [], activeTabPaths: [], activeGroupIndex: 0)
-    }
+    workspaceStore.collapsedFolders = Set(ws.collapsedFolders.map { URL(fileURLWithPath: $0) })
+    workspaceStore.isAIAssistantPresented = ws.aiAssistantVisible ?? false
+    tabStore.replaceAll(tabStates: ws.groups, activeTabPaths: ws.activeTabs, activeGroupIndex: ws.activeGroup)
   }
 
   /// 根改名/移动的槽位迁移（纯函数可单测）：槽位键、书签键、最后根、窗口清单换键；

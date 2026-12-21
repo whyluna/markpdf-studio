@@ -27,6 +27,42 @@ beforeAll(() => {
 afterAll(() => view?.destroy());
 
 describe("Reading, copying and editing", () => {
+  it.each([true,false])("previews the clicked occurrence without moving the caret (reading=%s)", reading => {
+    const doc = "![A](https://example.org/a.png)\n\n![B](https://example.org/a.png)\n\nend";
+    const root = show(doc, reading);
+    const image = root.querySelectorAll(".cm-rendered-image")[1];
+    expect(!!root.querySelector(".cm-image-edit")).toBe(!reading);
+    const down = new MouseEvent("mousedown",{button:0,cancelable:true,bubbles:true});
+    image.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+    image.click();
+    const frame=document.querySelector(".cm-lightbox");
+    expect(frame.querySelector(".cm-lightbox-caption").textContent).toBe("B");
+    frame.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowLeft"}));
+    expect(frame.querySelector(".cm-lightbox-caption").textContent).toBe("A");
+    frame.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}));
+    expect(document.querySelector(".cm-lightbox")).toBeNull();
+    expect(view.state.selection.main.head).toBe(doc.length);
+    expect(view.state.doc.toString()).toBe(doc);
+  });
+  it.each(["pencil","option"])("exposes the source only via an explicit edit action (%s)", action => {
+    const doc = "intro\n\n![A](https://example.org/a.png)\n\nend";
+    const root = show(doc,false);
+    if (action==="option") root.querySelector(".cm-rendered-image").dispatchEvent(new MouseEvent("click",{altKey:true,bubbles:true}));
+    else root.querySelector(".cm-image-edit").click();
+    expect(view.state.selection.main.head).toBe(doc.indexOf("![")+2);
+    expect(root.textContent).toContain("![A]");
+    expect(document.querySelector(".cm-lightbox")).toBeNull();
+  });
+  it("allows retrying failed images without opening the source", () => {
+    const root = show("![missing](https://example.org/missing.png)\n\nend",false);
+    const img = root.querySelector(".cm-rendered-image");
+    img.onerror();
+    img.onerror();
+    root.querySelector(".cm-image-broken button").click();
+    expect(root.querySelector(".cm-rendered-image").alt).toBe("missing");
+    expect(root.querySelector(".cm-image-broken")).toBeNull();
+  });
   it("reading mode cannot change task marks or code languages", () => {
     const doc = "- [ ] task\n\n~~~js\nf()\n~~~";
     const root = show(doc);

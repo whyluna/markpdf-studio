@@ -78,7 +78,7 @@ struct WindowRootView: View {
     session.coordinator = coordinator
     session.wireUp(recentsStore: recentsStore, favoritesStore: favoritesStore)
     // openWindow 只能在视图层取（环境值）：注入给路由中枢开新窗口
-    coordinator.openNewWindow = { openWindow(id: WindowRootView.groupID) }
+    coordinator.openNewWindow = { [openWindow] in openWindow(id: WindowRootView.groupID) }
     // 新窗口领取初始任务（工作区 / 单文件 / 工作区+文件）；无任务则空态
     if let request = coordinator.takePendingRequest() {
       session.apply(request)

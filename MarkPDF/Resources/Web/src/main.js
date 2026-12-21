@@ -1,5 +1,6 @@
 // MarkPDF Markdown 编辑器内核入口（FR-2.1 / FR-2.2 / FR-2.7）
 import { EditorState, Compartment, StateEffect, StateField, Transaction } from "@codemirror/state";
+import { closeImagePreview } from "./image-preview.js";
 import { t as uiText } from "./strings.js";
 import { EditorView, keymap, placeholder, drawSelection, Decoration } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from "@codemirror/commands";
@@ -408,11 +409,30 @@ function collectOutline(tree = syntaxTree(view.state)) {
 
 /* ---------- native → web 消息注册 ---------- */
 
+// An image may finish measuring while the window preview is covering the
+// editor. Restore the pre-click scroll position only for the same layout.
+let imageReturn;
+Bridge.onMessage("editor.closeImagePreview", () => {
+  const saved = imageReturn;
+  imageReturn = null;
+  if (saved?.doc === view.state.doc && saved.width === view.scrollDOM.clientWidth) {
+    view.scrollDOM.scrollTop = saved.top;
+  }
+});
+
 Bridge.onMessage("editor.setContent", (p) => {
   // 记录文档基准目录（md 文件所在目录），供图片相对路径解析（FR-2.3）
   flushPendingNotify();
   clearTimeout(cursorTimer);
+  closeImagePreview();
   session = p.session ?? null;
+  imageReturn = null;
+  docContext.imageAction = p.nativeImages ? (type, data) => {
+    if (type === "editor.previewImages") {
+      imageReturn = {doc:view.state.doc, width:view.scrollDOM.clientWidth, top:view.scrollDOM.scrollTop};
+    }
+    Bridge.notify(type, envelope(data));
+  } : null;
   scheduleBlockMeasurement(0, true);
   docContext.baseURL = p.baseURL ? p.baseURL.replace(/\/?$/, "/") : null;
   loading = true;
@@ -436,10 +456,11 @@ Bridge.onMessage("editor.getContent", (_p, id) => {
 });
 
 Bridge.onMessage("editor.setMode", (p) => {
+  closeImagePreview();
+  imageReturn = null;
   const mode = ["wysiwyg", "source", "reading"].includes(p.mode) ? p.mode : "wysiwyg";
   view.dispatch({ effects: modeConf.reconfigure(modeExtension(mode)) });
-  // 阅读模式标记：挂 documentElement（CM 会重建 view.dom.className），供 CSS 区分
-  // 交互形态——如图片光标在阅读模式为 zoom-in（点击放大），编辑模式保持默认
+  // CM 会重建 view.dom.className，阅读样式的开关放在 documentElement。
   document.documentElement.classList.toggle("cm-reading", mode === "reading");
   document.documentElement.dataset.mode = mode;
   scheduleBlockMeasurement(0, true);
@@ -669,6 +690,7 @@ view.dom.addEventListener(
   "mousedown",
   (e) => {
     if ((!e.metaKey && !view.state.readOnly) || e.button !== 0) return;
+    if (e.target.closest(".cm-image-frame") && (!e.metaKey || e.target.closest("button"))) return;
     const linkEl = e.target.closest(".cm-link");
     if (!linkEl) return;
     // 表格是整体替换 widget，内部每个链接的 posAtDOM 相同；URL 由 TableWidget 片段直接携带

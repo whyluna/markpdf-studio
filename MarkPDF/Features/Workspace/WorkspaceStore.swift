@@ -15,6 +15,8 @@ final class WorkspaceStore: ObservableObject {
       notifyMarkdownFilesChangeIfNeeded()
     }
   }
+  /// A remembered path is a hint for the open panel, never permission to read its files.
+  @Published var folderToReauthorize: URL?
   /// 文件树当前选中节点（ContentView 据此分发中间栏内容）
   @Published var selection: FileNode?
   /// 正在扫描（大文件夹时供 UI 显示进度）
@@ -86,6 +88,7 @@ final class WorkspaceStore: ObservableObject {
     panel.title = String(localized: "选择工作区文件夹")
     panel.message = String(localized: "选择包含 Markdown / PDF 的文件夹，作为工作区打开")
     panel.prompt = String(localized: "打开")
+    if let folderToReauthorize { panel.directoryURL = folderToReauthorize }
     panel.canChooseDirectories = true
     panel.canChooseFiles = false
     panel.allowsMultipleSelection = false
@@ -96,6 +99,7 @@ final class WorkspaceStore: ObservableObject {
 
   /// 打开文件夹并后台扫描（避免大目录卡住 UI）；同时启动外部变更监听（FR-1.3）
   func openFolder(_ url: URL) {
+    folderToReauthorize = nil
     scanTask?.cancel()
     selection = nil
     isLoading = true
@@ -104,6 +108,12 @@ final class WorkspaceStore: ObservableObject {
     watcher.startWatching(url: url) { [weak self] in
       self?.refresh()
     }
+  }
+
+  func stopScanning() {
+    scanTask?.cancel()
+    scanTask = nil
+    watcher.stopWatching()
   }
 
   /// 重扫当前工作区（文件操作 / 外部变更后调用）；默认保留选中，可指定改选新 URL。
@@ -323,6 +333,7 @@ final class WorkspaceStore: ObservableObject {
       // 转强引用（let）：消除“并发代码捕获 var self”的 Swift 6 预警
       guard !Task.isCancelled, let self else { return }
       await MainActor.run {
+        guard !Task.isCancelled else { return }
         self.root = tree
         self.isLoading = false
         completion?()

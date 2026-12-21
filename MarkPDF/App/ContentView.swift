@@ -20,6 +20,25 @@ struct ContentView: View {
 
   var body: some View {
     VStack(spacing: 0) {
+      if let folder = workspaceStore.folderToReauthorize {
+        HStack(spacing: 10) {
+          Image(systemName: "folder.badge.questionmark").foregroundStyle(.secondary)
+          Text("无法恢复工作区「\(folder.lastPathComponent)」，请重新选择文件夹。")
+            .lineLimit(1).truncationMode(.middle).help(folder.path)
+          Spacer()
+          Button("重新选择文件夹…", action: workspaceStore.openFolderPanel)
+          Button {
+            workspaceStore.folderToReauthorize = nil
+            session.coordinator?.publishOpenWindows()
+          } label: {
+            Image(systemName: "xmark")
+          }
+          .buttonStyle(.plain).help("关闭")
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(.bar)
+        Divider()
+      }
       splitView
       StatusBarView()
     }
@@ -123,7 +142,8 @@ struct ContentView: View {
   private var commandContext: AppCommandContext {
     let kind = tabStore.activeGroup.activeTab?.kind
     var context = AppCommandContext()
-    context.zoomable = kind == .pdf || kind == .image
+    context.hasCSV = kind == .csv
+    context.zoomable = kind == .pdf || kind == .image || context.hasCSV
     context.isPDF = kind == .pdf
     context.hasEditor = tabStore.activeEditorStore != nil
     context.canExportAnnotations = annotationStore.currentFileURL != nil
@@ -137,7 +157,7 @@ struct ContentView: View {
     context.showQuickOpen = { workspaceStore.isQuickOpenPresented = true }
     context.showFullTextSearch = { workspaceStore.isFullTextSearchPresented = true }
     context.toggleAIAssistant = { session.toggleAssistant() }
-    context.save = { session.saveActiveMarkdown() }
+    context.save = { session.saveActiveDocument() }
     context.exportPDF = { exportMarkdown(.pdf) }
     context.exportHTML = { exportMarkdown(.html) }
     context.exportAnnotations = { exportAnnotations() }
@@ -163,6 +183,7 @@ struct ContentView: View {
     switch tabStore.activeGroup.activeTab?.kind {
     case .pdf: action(pdfStore)
     case .image: action(imageStore)
+    case .csv: if let store = tabStore.activeCSVStore { action(store.csvSession) }
     default: break
     }
   }
@@ -330,6 +351,8 @@ private struct DetailPanelContent: View, Equatable {
   @ViewBuilder private var documentTools: some View {
     if let tab = tabStore.activeGroup.activeTab, tab.kind == .pdf, let url = tab.url {
       PDFSidebarView(url: url, segment: pdfSegment)
+    } else if let tab = tabStore.activeGroup.activeTab, tab.kind == .csv {
+      BacklinksPanelView(target: tab.url).frame(maxHeight: .infinity, alignment: .top)
     } else {
       // 大纲 / 反向链接分界线可拖动（VSplitView）；ideal 高度引导首次分配——反向链接默认占较小空间。
       // 限制：拖动后的比例不持久（macOS 13 SplitView 无比例观测 API，同 FR-1.6 已知偏差）
@@ -510,8 +533,8 @@ private struct DetailPanelToggleButton: View {
     commands.append(AppCommand(id: "new-folder", title: String(localized: "新建文件夹"), section: String(localized: "文件"), isEnabled: { hasWorkspace }) {
       _ = workspaceStore.createFolder(in: workspaceStore.root!.id, undo: nil)
     })
-    commands.append(AppCommand(id: "save", title: String(localized: "保存"), section: String(localized: "文件"), shortcut: "⌘S", isEnabled: { tabStore.activeEditorStore != nil }) {
-      session.saveActiveMarkdown()
+    commands.append(AppCommand(id: "save", title: String(localized: "保存"), section: String(localized: "文件"), shortcut: "⌘S", isEnabled: { tabStore.activeTextStore != nil }) {
+      session.saveActiveDocument()
     })
     commands.append(AppCommand(id: "quick-open", title: String(localized: "快速打开…"), section: String(localized: "文件"), shortcut: "⌘P", isEnabled: { hasWorkspace }) {
       workspaceStore.isQuickOpenPresented = true
@@ -535,14 +558,14 @@ private struct DetailPanelToggleButton: View {
     commands.append(AppCommand(id: "split", title: tabStore.isSplit ? String(localized: "合并为单栏") : String(localized: "左右分栏"), section: String(localized: "视图")) {
       tabStore.toggleSplit()
     })
-    commands.append(AppCommand(id: "zoom-in", title: String(localized: "放大"), section: String(localized: "视图"), shortcut: "⌘=", isEnabled: { isPDF || isImage }) {
-      if isPDF { pdfStore.zoomIn() } else { imageStore.zoomIn() }
+    commands.append(AppCommand(id: "zoom-in", title: String(localized: "放大"), section: String(localized: "视图"), shortcut: "⌘=", isEnabled: { isPDF || isImage || activeKind == .csv }) {
+      zoomAction { $0.zoomIn() }
     })
-    commands.append(AppCommand(id: "zoom-out", title: String(localized: "缩小"), section: String(localized: "视图"), shortcut: "⌘-", isEnabled: { isPDF || isImage }) {
-      if isPDF { pdfStore.zoomOut() } else { imageStore.zoomOut() }
+    commands.append(AppCommand(id: "zoom-out", title: String(localized: "缩小"), section: String(localized: "视图"), shortcut: "⌘-", isEnabled: { isPDF || isImage || activeKind == .csv }) {
+      zoomAction { $0.zoomOut() }
     })
-    commands.append(AppCommand(id: "zoom-reset", title: String(localized: "实际大小"), section: String(localized: "视图"), shortcut: "⌘0", isEnabled: { isPDF || isImage }) {
-      if isPDF { pdfStore.resetZoom() } else { imageStore.resetZoom() }
+    commands.append(AppCommand(id: "zoom-reset", title: String(localized: "实际大小"), section: String(localized: "视图"), shortcut: "⌘0", isEnabled: { isPDF || isImage || activeKind == .csv }) {
+      zoomAction { $0.resetZoom() }
     })
     for mode in MarkdownEditorView.EditorMode.allCases {
       commands.append(AppCommand(

@@ -112,21 +112,26 @@ body{display:flex;flex-direction:column}
 .cm-mermaid{padding:10px 0;text-align:center;overflow-x:auto;cursor:default}
 .cm-mermaid svg{max-width:100%;height:auto}
 .cm-mermaid-error{color:var(--text2);font-size:13px;text-align:left;white-space:pre-wrap;font-family:var(--mono)}
-/* 图片放大查看（P2-1b）：全屏遮罩、居中图、滚轮缩放；caption 悬浮在底部 */
-/* 阅读模式：图片 hover 显示放大光标（点击弹 lightbox）；编辑模式保持默认光标 */
-.cm-reading .cm-rendered-image{cursor:zoom-in}
-.cm-lightbox{
-  position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;
-  flex-direction:column;gap:12px;background:rgba(0,0,0,.78);cursor:zoom-out;
-  animation:cm-lightbox-in .16s ease;
+/* The rendered image is a preview target in both editing and reading modes. */
+.cm-image-frame{
+  position:relative;display:block;width:fit-content;max-width:100%;margin:4px auto;
+  white-space:normal;line-height:1.4;overflow-wrap:anywhere;
 }
-@keyframes cm-lightbox-in{from{opacity:0}to{opacity:1}}
-.cm-lightbox img{
-  max-width:92vw;max-height:88vh;object-fit:contain;border-radius:4px;
-  cursor:default;transition:transform .08s ease;user-select:none;-webkit-user-drag:none;
+.cm-image-frame .cm-rendered-image{cursor:zoom-in;object-fit:contain;-webkit-user-drag:none}
+.cm-image-frame button{display:inline-flex;align-items:center;justify-content:center;gap:5px;
+  font:500 13px/1.4 -apple-system,sans-serif;cursor:pointer;white-space:nowrap;border:1px solid var(--rule);
+  background:var(--win-bg);color:var(--text);border-radius:8px;padding:5px 10px}
+.cm-image-frame .cm-image-edit{
+  position:absolute;right:7px;top:7px;width:31px;height:31px;padding:0;opacity:0;pointer-events:none;
+  box-shadow:0 1px 6px #10182620;background:color-mix(in srgb,var(--win-bg) 94%,transparent);
 }
-.cm-lightbox-caption{color:rgba(255,255,255,.85);font-size:13px;max-width:70vw;text-align:center;
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cm-image-frame:is(:hover,:focus-within) .cm-image-edit{opacity:1;pointer-events:auto}
+.cm-image-frame button:hover{color:var(--link)}
+.cm-image-frame :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.cm-image-frame.cm-image-broken{
+  display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;padding:14px;
+  border:1px dashed var(--rule);border-radius:9px;background:var(--code-bg);color:var(--text2);
+}
 /* 文内目录块（P2-2）：层级缩进、hover 反馈、点击跳转 */
 .cm-toc{padding:6px 0 8px}
 .cm-toc-item{
@@ -257,7 +262,7 @@ body{display:flex;flex-direction:column}
 /* 文本级选区高亮（替代 drawSelection 整行色块）：只覆盖实际文字 */
 .cm-sel-text{background:var(--sel)}
 /* 渲染图片（FR-2.3）：不留内边距，紧凑排布 */
-.cm-rendered-image{max-width:100%;border-radius:6px;display:block;padding:0}
+.cm-rendered-image{max-width:100%;border-radius:6px;display:block;padding:0;object-fit:contain}
 .cm-image-broken{color:var(--text3);font-size:13px;padding:0}
 /* Research tables: strong horizontal rhythm, quiet column separators. */
 .cm-table-widget{position:relative;padding:8px 0;cursor:text;contain:inline-size}

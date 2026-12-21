@@ -1,0 +1,68 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'"
+    />
+    <link rel="stylesheet" href="sheet.css" />
+    <title>CSV</title>
+  </head>
+  <body>
+    <nav id="tools">
+      <button id="format"></button>
+      <span class="divider"></span>
+      <button id="rules">排序与筛选</button>
+      <button id="find">查找替换</button>
+      <button id="appearance">显示</button>
+      <button id="book" hidden>工作簿</button>
+      <span class="divider"></span>
+      <button id="stats">统计</button>
+      <button id="chart">图表与报告</button>
+      <button id="export">导出</button>
+      <span id="warning"></span>
+      <button id="reload">刷新</button>
+    </nav>
+    <div id="bar">
+      <output id="address">A1</output>
+      <span class="divider"></span>
+      <textarea rows="1" spellcheck="false" id="value"></textarea>
+      <button id="undo">↶</button><button id="redo">↷</button>
+      <span class="divider"></span>
+      <button id="freeze"></button>
+      <button id="addRow"></button>
+      <button id="addColumn"></button>
+    </div>
+    <div id="grid" role="grid" tabindex="0" aria-label="CSV">
+      <div id="plane">
+        <div id="corner"><div id="cornerCells"></div></div>
+        <div id="headers"><div id="headerCells"></div></div>
+        <div id="numbers"><div id="numberCells"></div></div>
+        <div id="cells"></div>
+        <textarea hidden rows="1" spellcheck="false" id="edit"></textarea>
+      </div>
+    </div>
+    <footer>
+      <div id="sheets"></div>
+      <button hidden id="original">返回原表</button>
+      <div id="pages" hidden>
+        <button id="previous">‹</button>
+        <input id="page" type="number" min="1" aria-label="页码" />
+        <button id="next">›</button>
+        <span id="index"></span>
+      </div>
+      <output id="summary"></output>
+    </footer>
+    <div id="progress" hidden><span></span><button>取消</button></div>
+    <dialog id="panel">
+      <header><strong></strong><button aria-label="关闭">×</button></header>
+      <main></main>
+    </dialog>
+    <div id="notice" role="status" hidden></div>
+    <div id="menu" hidden></div>
+    <div id="error" hidden role="alert"></div>
+    <script src="sheet.js"></script>
+  </body>
+</html>

@@ -46,6 +46,17 @@ await build({
   outfile: "dist/mermaid-render.js",
 });
 
+await build({
+  ...shared,
+  entryPoints: ["src/image-window.js", "src/sheet.js"],
+  outdir: "dist",
+});
+copyFileSync("src/image-window.html", "dist/image-window.html");
+copyFileSync("src/sheet.html", "dist/sheet.html");
+for (const pkg of ["@e965/xlsx","fflate","lossless-json","hyparquet","hyparquet-compressors","fzstd"]) {
+  copyFileSync("node_modules/"+pkg+"/LICENSE"+(pkg==="lossless-json"?".md":""),"dist/"+pkg.split("/").at(-1)+"-LICENSE.txt");
+}
+
 copyFileSync("src/print.js", "dist/print.js");
 copyFileSync(codeFont, "dist/JetBrainsMono.woff2");
 copyFileSync(join(fontDir, "LICENSE"), "dist/JetBrainsMono-OFL.txt");

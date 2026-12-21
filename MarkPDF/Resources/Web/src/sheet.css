@@ -1,0 +1,490 @@
+* {
+  box-sizing: border-box;
+}
+:root {
+  color-scheme: light;
+  --bg: #fff;
+  --chrome: #f5f7f9;
+  --ink: #1d2633;
+  --muted: #627184;
+  --border: #dfe4ea;
+  --alt: #fafbfc;
+  --head: #f0f4f8;
+  --blue: #096ad9;
+  --selected: #e7f1ff;
+  --axis: #d9eaff;
+  --focus: #0776f5;
+}
+:root.dark {
+  color-scheme: dark;
+  --bg: #202125;
+  --chrome: #282a30;
+  --ink: #edf0f5;
+  --muted: #acb6c6;
+  --border: #393d46;
+  --alt: #23252a;
+  --head: #2c323e;
+  --blue: #87bfff;
+  --selected: #213959;
+  --axis: #294872;
+  --focus: #459aff;
+}
+body {
+  margin: 0;
+  height: 100vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--ink);
+  font:
+    13px -apple-system,
+    BlinkMacSystemFont,
+    "PingFang SC",
+    sans-serif;
+  -webkit-user-select: none;
+  user-select: none;
+}
+button,
+textarea {
+  font: inherit;
+  color: inherit;
+  background: none;
+  padding: 0;
+  border: none;
+}
+button {
+  cursor: pointer;
+  border-radius: 6px;
+  padding: 5px 8px;
+  white-space: nowrap;
+}
+button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+button:hover:enabled {
+  background: var(--head);
+}
+button[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--blue);
+}
+button:focus-visible {
+  outline: 2px solid var(--focus);
+}
+[hidden] {
+  display: none !important;
+}
+#bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 41px;
+  padding: 4px 10px;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+}
+#address {
+  min-width: 55px;
+  text-align: center;
+  padding: 0 5px;
+  color: var(--blue);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.divider {
+  width: 1px;
+  height: 17px;
+  background: var(--border);
+  margin-inline: 4px;
+}
+#bar button {
+  font-size: 12px;
+}
+#bar #undo,
+#bar #redo {
+  font:
+    18px/16px -apple-system,
+    sans-serif;
+}
+textarea {
+  outline: 0;
+  resize: none;
+  -webkit-user-select: text;
+  user-select: text;
+  white-space: pre;
+}
+#value {
+  min-width: 48px;
+  flex: 1;
+  border-radius: 5px;
+  padding: 4px 6px;
+  line-height: 18px;
+}
+#value:focus {
+  box-shadow: 0 0 0 1.5px var(--focus);
+}
+#grid {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  outline: none;
+  position: relative;
+  overscroll-behavior: none;
+  overflow-anchor: none;
+}
+#plane {
+  position: relative;
+  min-width: 100%;
+  min-height: 100%;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  display: grid;
+  grid-template: 100% / 100%;
+}
+/* Share the same origin. WebKit pins each axis during asynchronous scrolling. */
+#headers,
+#numbers,
+#corner {
+  grid-area: 1/1;
+  position: sticky;
+  place-self: start;
+}
+#numbers {
+  left: 0;
+  width: var(--gutter);
+  height: 100%;
+  z-index: 2;
+}
+#headers,
+#corner {
+  top: 0;
+  height: var(--header-height);
+  z-index: 3;
+}
+#headers {
+  width: var(--sheet-width);
+  background: var(--head);
+}
+#corner {
+  left: 0;
+  width: var(--gutter);
+  z-index: 4;
+}
+#cells {
+  position: absolute;
+  inset: 0;
+}
+.cell {
+  display: flex;
+  align-items: center;
+  position: absolute;
+  overflow: hidden;
+  white-space: pre;
+  padding-inline: 0.72em;
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  cursor: cell;
+}
+.cell span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stripe {
+  background: var(--alt);
+}
+.number {
+  justify-content: flex-end;
+}
+.label {
+  font-weight: 600;
+  background: var(--head);
+  box-shadow: inset 0 -1px var(--border);
+}
+.axis {
+  background: var(--chrome);
+  font-size: 0.91em;
+  justify-content: center;
+  color: var(--muted);
+  font-weight: 550;
+  cursor: pointer;
+  padding-inline: 0;
+}
+.selected {
+  background: var(--selected);
+}
+.axis.selected {
+  background: var(--axis);
+  color: var(--blue);
+}
+.current {
+  box-shadow: inset 0 0 0 2px var(--focus);
+  background: var(--bg);
+}
+.handle {
+  width: 9px;
+  height: 100%;
+  position: absolute;
+  right: 0;
+  top: 0;
+  cursor: col-resize;
+}
+.handle:hover {
+  border-right: 2px solid var(--focus);
+}
+#edit {
+  position: absolute;
+  z-index: 1;
+  box-shadow:
+    inset 0 0 0 2px var(--focus),
+    0 2px 6px #0001;
+  padding: 0.42em 0.72em;
+  background: var(--bg);
+  line-height: 1.4;
+}
+#menu {
+  position: fixed;
+  z-index: 8;
+  background: var(--bg);
+  box-shadow: 0 6px 25px #0002;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  min-width: 165px;
+}
+#menu button {
+  display: block;
+  text-align: left;
+  width: 100%;
+  padding: 6px 12px;
+}
+#menu button:hover {
+  background: #096ad9;
+  color: white;
+}
+#error {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  padding: 20px;
+  color: var(--muted);
+  background: var(--bg);
+}
+@media (max-width: 580px) {
+  #undo,
+  #redo,
+  #redo + .divider {
+    display: none;
+  }
+  #bar {
+    padding: 4px;
+    gap: 1px;
+  }
+  #bar button {
+    padding-inline: 4px;
+  }
+  #address {
+    min-width: 38px;
+  }
+}
+
+nav,
+footer,
+#pages,
+#sheets,
+#progress,
+dialog header,
+.group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+nav,
+footer {
+  flex: none;
+  background: var(--chrome);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: auto;
+  padding: 4px 10px;
+}
+nav {
+  min-height: 36px;
+  border-bottom: 1px solid var(--border);
+  gap: 2px;
+}
+nav .divider {
+  flex: none;
+}
+nav button:hover:enabled,
+footer button:hover:enabled {
+  background: var(--axis);
+}
+#format,
+#rules.active,
+#sheets button[aria-pressed="true"] {
+  color: var(--blue);
+  font-weight: 600;
+}
+#warning {
+  color: var(--muted);
+  margin-left: auto;
+  padding: 0 6px;
+}
+footer {
+  min-height: 32px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+#sheets:empty {
+  display: none;
+}
+#summary {
+  margin-left: auto;
+  padding: 0 4px;
+}
+#pages button {
+  font-size: 18px;
+  line-height: 14px;
+}
+#page {
+  width: 76px;
+  text-align: center;
+  padding: 2px;
+}
+#notice,
+#progress {
+  position: fixed;
+  bottom: 42px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--ink);
+  max-width: 90vw;
+  padding: 10px 16px;
+  border-radius: 10px;
+  box-shadow: 0 4px 18px #0002;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  z-index: 10;
+}
+#notice {
+  pointer-events: none;
+}
+dialog {
+  background: var(--bg);
+  color: var(--ink);
+  padding: 0;
+  max-width: 94vw;
+  width: 470px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 14px 50px #0003;
+  max-height: 90vh;
+  overflow: auto;
+}
+dialog.wide {
+  width: 720px;
+}
+dialog::backdrop {
+  background: #141b2726;
+}
+dialog header {
+  padding: 10px 14px 9px 20px;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+  font-size: 15px;
+}
+dialog header button {
+  font-size: 20px;
+  color: var(--muted);
+  line-height: 18px;
+}
+dialog main {
+  padding: 16px 20px 18px;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+dialog button,
+#progress button {
+  background: var(--chrome);
+  padding: 6px 12px;
+}
+dialog button.primary,
+dialog button.primary:hover:enabled {
+  background: #0869d4;
+  color: white;
+}
+dialog button.primary:hover:enabled {
+  background: #005fc4;
+}
+input,
+select {
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  min-width: 0;
+  padding: 5px 7px;
+  max-width: 100%;
+  accent-color: var(--focus);
+}
+input[type="text"],
+input[type="number"] {
+  user-select: text;
+  -webkit-user-select: text;
+}
+input[type="checkbox"] {
+  margin: 0;
+}
+.group > *:is(input:not([type="checkbox"]), select) {
+  flex: 1;
+}
+.group {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.group label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+dialog small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+dialog canvas {
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+dialog #message {
+  color: #c15b10;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+#corner,
+#numbers {
+  width: var(--frozen-width, var(--gutter));
+}
+.cell.anomaly {
+  box-shadow: inset 3px 0 #e38427;
+}
+#grid:focus-visible {
+  outline: 0;
+}
+#error {
+  top: 38px;
+  z-index: 6;
+  pointer-events: none;
+}

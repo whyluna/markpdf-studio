@@ -700,6 +700,10 @@ struct PDFReaderView: NSViewRepresentable {
     /// scaleFactor 变化触发 PDFViewScaleChanged → Store 同步与位置存档走既有通道
     func handleWindowMagnify(_ event: NSEvent) -> NSEvent? {
       guard let pdfView, pdfView.window === event.window else { return event }
+      // A preview opened from a neighbouring Markdown pane covers the PDF too.
+      if MarkdownImagePreview.overlay(in: event.window) != nil {
+        return event
+      }
       let point = pdfView.convert(event.locationInWindow, from: nil)
       guard pdfView.bounds.contains(point) else { return event }
       // 捏合即脱离自适应宽度（缩放才不被下一次布局打回）

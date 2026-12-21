@@ -9,8 +9,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "1.0.8"
-    CURRENT_PROJECT_VERSION: "106"
+    MARKETING_VERSION: "1.1.0"
+    CURRENT_PROJECT_VERSION: "107"
     SWIFT_STRICT_CONCURRENCY: minimal
     # 编译时把 SwiftUI 字面量与 String(localized:) 自动收编进 Localizable.xcstrings
     SWIFT_EMIT_LOC_STRINGS: YES
@@ -55,7 +55,9 @@ targets:
           if [ ! -x node_modules/.bin/esbuild ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then
             npm ci
           fi
-          if [ ! -f dist/JetBrainsMono.woff2 ] || [ ! -f dist/JetBrainsMono-OFL.txt ] || [ ! -f dist/print.js ] || [ ! -f dist/editor.js ] || [ ! -f dist/editor.css ] || [ ! -f dist/mermaid-render.js ] ||
+          if [ ! -f dist/sheet.html ] || [ ! -f dist/sheet.js ] || [ ! -f dist/sheet.css ] ||
+             [ ! -f dist/image-window.html ] || [ ! -f dist/image-window.js ] || [ ! -f dist/image-window.css ] ||
+             [ ! -f dist/JetBrainsMono.woff2 ] || [ ! -f dist/JetBrainsMono-OFL.txt ] || [ ! -f dist/print.js ] || [ ! -f dist/editor.js ] || [ ! -f dist/editor.css ] || [ ! -f dist/mermaid-render.js ] ||
              [ build.mjs -nt dist/editor.js ] || [ package-lock.json -nt dist/editor.js ] ||
              [ -n "$(find src -type f -newer dist/editor.js -print -quit)" ]; then
             npm run build

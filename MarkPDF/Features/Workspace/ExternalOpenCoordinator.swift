@@ -94,10 +94,10 @@ final class ExternalOpenCoordinator: ObservableObject {
     )
   }
 
-  /// 是否受理外部打开的 URL（纯函数可单测）：目录与 md/pdf/图片白名单之外的类型直接忽略
+  /// 是否受理外部打开的 URL（纯函数可单测）：目录与 md/pdf/csv/图片白名单之外的类型直接忽略
   nonisolated static func shouldHandle(_ url: URL, isDirectory: Bool) -> Bool {
     switch FileNode.kind(for: url, isDirectory: isDirectory) {
-    case .markdown, .pdf, .image: return true
+    case .markdown, .pdf, .image, .csv: return true
     default: return false
     }
   }
@@ -188,12 +188,17 @@ final class ExternalOpenCoordinator: ObservableObject {
   }
 
   private func askToOpenWorkspace(folder: URL, folderKey: String, file: URL) {
-    let isMarkdown = FileNode.kind(for: file, isDirectory: false) == .markdown
+    let kind = FileNode.kind(for: file, isDirectory: false)
     let alert = NSAlert()
     alert.messageText = String(localized: "将所在文件夹设为工作区？")
-    alert.informativeText = isMarkdown
-      ? String(localized: "设为工作区后可使用文件树、图片粘贴、反向链接与全文搜索；自动保存与相对路径图片也需要文件夹访问权限。\n\n下一步会弹出系统授权面板，已定位到该文件夹，点「设为工作区」即可。")
-      : String(localized: "设为工作区后可浏览同文件夹的其他文件，标注也会随文件夹记忆。\n\n下一步会弹出系统授权面板，已定位到该文件夹，点「设为工作区」即可。")
+    alert.informativeText = switch kind {
+    case .csv:
+      String(localized: "设为工作区后，可以浏览同一文件夹下的报告和数据表，并授权保存数据表更改。")
+    case .markdown:
+      String(localized: "设为工作区后可使用文件树、图片粘贴、反向链接与全文搜索；自动保存与相对路径图片也需要文件夹访问权限。\n\n下一步会弹出系统授权面板，已定位到该文件夹，点「设为工作区」即可。")
+    default:
+      String(localized: "设为工作区后可浏览同文件夹的其他文件，标注也会随文件夹记忆。\n\n下一步会弹出系统授权面板，已定位到该文件夹，点「设为工作区」即可。")
+    }
     alert.addButton(withTitle: String(localized: "设为工作区…"))
     alert.addButton(withTitle: String(localized: "仅打开文件"))
     guard alert.runModal() == .alertFirstButtonReturn else {

@@ -9,6 +9,7 @@ struct AppCommandContext: Equatable {
   var zoomable = false
   var isPDF = false
   var hasEditor = false
+  var hasCSV = false
   var canExportAnnotations = false
   var hasPDFSelection = false
   var isFindBarVisible = false
@@ -40,6 +41,7 @@ struct AppCommandContext: Equatable {
     lhs.zoomable == rhs.zoomable
       && lhs.isPDF == rhs.isPDF
       && lhs.hasEditor == rhs.hasEditor
+      && lhs.hasCSV == rhs.hasCSV
       && lhs.canExportAnnotations == rhs.canExportAnnotations
       && lhs.hasPDFSelection == rhs.hasPDFSelection
       && lhs.isFindBarVisible == rhs.isFindBarVisible
@@ -125,7 +127,7 @@ struct AppCommands: Commands {
         context?.save()
       }
       .keyboardShortcut("s")
-      .disabled(context?.hasEditor != true)
+      .disabled(context?.hasEditor != true && context?.hasCSV != true)
     }
     // 缩放快捷键（FR-3.2）：⌘= 放大、⌘- 缩小、⌘0 实际大小（PDF / 图片均可）
     CommandGroup(after: .toolbar) {

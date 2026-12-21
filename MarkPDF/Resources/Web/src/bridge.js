@@ -45,14 +45,14 @@ export function respond(id, payload = {}) {
 }
 
 /** web → native 请求-响应（3s 超时） */
-export function request(type, payload = {}) {
+export function request(type, payload = {}, timeout = 3000) {
   const id = "req-" + Date.now() + "-" + ++seq;
   send({ id, type, payload });
   return new Promise((resolve, reject) => {
-    pending.set(id, resolve);
-    setTimeout(() => {
+    pending.set(id, result=>{clearTimeout(timer);resolve(result);});
+    const timer=setTimeout(() => {
       if (pending.delete(id)) reject(new Error("bridge timeout: " + type));
-    }, 3000);
+    }, timeout);
   });
 }
 

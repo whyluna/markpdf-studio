@@ -5,6 +5,20 @@ import os
 /// 每个 Markdown 标签独立持有，文档身份与保存路径分离。
 final class EditorStore: ObservableObject {
   let documentKey = UUID().uuidString
+  @MainActor lazy var csvSession = CSVSession(store: self)
+
+  private(set) var tableFile: TableFile?
+
+  private static func readText(_ url: URL) throws -> String {
+    try String(contentsOf: url, encoding: .utf8)
+  }
+  private static func documentText(_ raw: String, at url: URL) -> String {
+    TableFile.accepts(url) ? raw : normalized(raw)
+  }
+  private static func forDisk(_ text: String, at url: URL, ending: String) -> String {
+    TableFile.accepts(url) ? text : text.replacingOccurrences(of: "\n", with: ending)
+  }
+
   @Published private(set) var loadGeneration = 0
   @Published private(set) var isLoading = false
   var readLiveText: ((@escaping (String?) -> Void) -> Void)?
@@ -40,7 +54,8 @@ final class EditorStore: ObservableObject {
   func adoptSavedFile(_ url: URL) throws {
     let snapshot = text
     try Self.writeQueue.sync {
-      try snapshot.replacingOccurrences(of: "\n", with: lineEnding).write(to: url, atomically: true, encoding: .utf8)
+      if let tableFile { try tableFile.write(snapshot, to: url, copy: true) }
+      else { try Self.forDisk(snapshot, at: url, ending: lineEnding).write(to: url, atomically: true, encoding: .utf8) }
     }
     saveRevision += 1
     writing = false
@@ -52,6 +67,7 @@ final class EditorStore: ObservableObject {
     hasReportedSaveFailure = false
     lastError = nil
     loadGeneration += 1
+    if tableFile?.pages != nil { loadFile(url, encoding:tableFile?.encoding, reload:true) }
   }
 
   func replaceFromHost(_ source: String) {
@@ -206,22 +222,35 @@ final class EditorStore: ObservableObject {
 
   /// 打开磁盘上的 Markdown 文件（FR-1.1）；切换前先把旧文件的挂起改动写盘。
   /// 后台读盘 + 主线程应用（主线程不做同步 IO）；代际号防止过期结果覆盖新状态。
-  func loadFile(_ url: URL) {
-    guard url != currentFileURL, url != inflightLoadURL else { return }
+  func loadFile(_ url: URL, encoding: TableEncoding? = nil, reload: Bool = false) {
+    guard (url != currentFileURL || reload), url != inflightLoadURL, !reload || !hasUnsavedChanges else { return }
     flushPendingSave()
     loadToken += 1
     let token = loadToken
     inflightLoadURL = url
     isLoading = true
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      let result = Result { try String(contentsOf: url, encoding: .utf8) }
+      let result = Result { () throws -> (String, TableFile?) in
+        if TableFile.accepts(url) {
+          let file = try TableFile(url, override: encoding)
+          return (file.initial, file)
+        }
+        return (try Self.readText(url), nil)
+      }
       DispatchQueue.main.async { [weak self] in
         guard let self, token == self.loadToken else { return }
         self.inflightLoadURL = nil
         self.isLoading = false
         switch result {
-        case .success(let raw):
-          let content = Self.normalized(raw)
+        case .success(let (raw, file)):
+          if self.currentFileURL == url, let previous=self.tableFile,
+            previous.stamp.identity==file?.stamp.identity,
+            previous.protected || previous.stamp != file?.stamp {
+            file?.protect()
+          }
+          self.tableFile = file
+          let content = Self.documentText(raw, at: url)
+          self.lastError = nil
           self.lineEnding = raw.contains("\r\n") ? "\r\n" : (raw.contains("\r") ? "\r" : "\n")
           self.disk = DiskBaseline(content)
           self.loadGeneration += 1
@@ -230,6 +259,11 @@ final class EditorStore: ObservableObject {
           self.lastPersistedText = content
           self.hasUnsavedChanges = false
           self.text = content
+          if let draft = file?.pages?.recovered, file?.readonly == false {
+            self.text = draft
+            self.hasUnsavedChanges = true
+            self.lastError = "已恢复本地表格草稿。按 ⌘S 写入原文件。"
+          }
           Logger.editor.info("已打开文件: \(url.lastPathComponent, privacy: .public)")
         case .failure(let error):
           Logger.editor.error("读取文件失败 \(url.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
@@ -291,6 +325,10 @@ final class EditorStore: ObservableObject {
     }
     guard currentFileURL == oldURL else { return }
     currentFileURL = newURL
+    if let tableFile {
+      tableFile.pages?.relocate(newURL)
+      return
+    }
     loadToken += 1
     let token = loadToken
     // 挂起的自动保存立即取消：磁盘移动已完成，0.5s 防抖若在后台重读落地前触发，
@@ -298,13 +336,17 @@ final class EditorStore: ObservableObject {
     pendingSave?.cancel()
     pendingSave = nil
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      guard let raw = try? String(contentsOf: newURL, encoding: .utf8) else { return }
-      let disk = Self.normalized(raw)
+      guard let raw = try? Self.readText(newURL) else { return }
+      let disk = Self.documentText(raw, at: newURL)
       DispatchQueue.main.async { [weak self] in
         // 重读落地前状态可能已被后续操作（再次移动/切换文件/新改动落盘）改写，逐项校验
         guard let self, token == self.loadToken, self.currentFileURL == newURL else { return }
         if disk == self.lastPersistedText {
           if self.hasUnsavedChanges { self.scheduleAutosave() }
+          return
+        }
+        if self.hasUnsavedChanges && newURL.pathExtension.lowercased() == "csv" {
+          self.scheduleAutosave() // Keep the old baseline so an external edit triggers the conflict gate.
           return
         }
         self.disk = DiskBaseline(disk)
@@ -348,9 +390,11 @@ final class EditorStore: ObservableObject {
 
   /// 内核内容变更入口：更新文本并按需调度自动保存（FR-2.7）
   func contentDidChange(_ newText: String) {
+    guard tableFile?.readonly != true else { return }
     text = newText
     // setContent 回显（与磁盘一致）不算改动
     guard writing || newText != lastPersistedText else {
+      tableFile?.pages?.remember("")
       pendingSave?.cancel()
       pendingSave = nil
       hasUnsavedChanges = false
@@ -364,9 +408,30 @@ final class EditorStore: ObservableObject {
   /// 屏障等待写盘队列排空：返回时改动确已落盘（退出/关标签兜底语义与同步写盘一致）
   @discardableResult
   func flushPendingSave() -> Bool {
+    if savingTable { return false }
+    if tableFile?.pages != nil,hasUnsavedChanges { return false }
     pendingSave?.cancel()
     pendingSave = nil
     saveNowIfNeeded(blocking: true)
+    return !hasUnsavedChanges
+  }
+
+  @Published private(set) var savingTable = false
+  @MainActor func saveDocument() async -> Bool {
+    guard let pages = tableFile?.pages, let url = currentFileURL, hasUnsavedChanges else { return flushPendingSave() }
+    if savingTable {
+      while savingTable { try? await Task.sleep(for: .milliseconds(50)) }
+      return !hasUnsavedChanges
+    }
+    savingTable = true
+    defer { savingTable = false }
+    saveNowIfNeeded()
+    while writing {
+      csvSession.command("progress",text:String(pages.progress))
+      try? await Task.sleep(for:.milliseconds(50))
+    }
+    csvSession.command("saved")
+    if !hasUnsavedChanges { loadFile(url,encoding:tableFile?.encoding,reload:true) }
     return !hasUnsavedChanges
   }
 
@@ -374,6 +439,10 @@ final class EditorStore: ObservableObject {
 
   private func scheduleAutosave() {
     pendingSave?.cancel()
+    if let pages = tableFile?.pages {
+      pages.remember(text)
+      return
+    }
     let item = DispatchWorkItem { [weak self] in
       self?.pendingSave = nil
       self?.saveNowIfNeeded()
@@ -392,15 +461,21 @@ final class EditorStore: ObservableObject {
     let revision = saveRevision
     writing = true
     enum Outcome { case saved, missing, failed(String) }
+    let file = tableFile
     let write: () -> Outcome = {
       guard FileManager.default.fileExists(atPath: url.path) else { return .missing }
       do {
-        let current = Self.normalized(try String(contentsOf: url, encoding: .utf8))
+        if let file {
+          try file.write(snapshot, to: url)
+          baseline.value = snapshot
+          return .saved
+        }
+        let current = Self.documentText(try Self.readText(url), at: url)
         guard current == baseline.value || current == snapshot else {
           return .failed(String(localized: "文件已被其他程序修改。已保留编辑内容，请另存副本或检查磁盘版本。"))
         }
         if current != snapshot {
-          try snapshot.replacingOccurrences(of: "\n", with: ending)
+          try Self.forDisk(snapshot, at: url, ending: ending)
             .write(to: url, atomically: true, encoding: .utf8)
         }
         baseline.value = snapshot
@@ -412,6 +487,7 @@ final class EditorStore: ObservableObject {
       self.writing = false
       switch outcome {
       case .saved:
+        self.lastError = nil
         self.lastPersistedText = snapshot
         self.hasUnsavedChanges = self.text != snapshot
         self.hasReportedSaveFailure = false
@@ -444,6 +520,7 @@ final class EditorStore: ObservableObject {
   /// 快照会算到底（先前挂起项被防抖取消；已在算的过期结果随后也会被最新结果覆盖），
   /// 最终值必收敛到最新文本（防抖只影响刷新时机，不影响统计口径）。
   private func scheduleStatsRefresh() {
+    guard tableFile == nil else { return }
     let snapshot = text
     statsDebouncer.schedule { [weak self] in
       let result = TextStatistics.of(snapshot)

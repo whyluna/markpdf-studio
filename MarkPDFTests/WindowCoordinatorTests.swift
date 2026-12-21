@@ -434,6 +434,88 @@ final class WindowCoordinatorTests: XCTestCase {
     XCTAssertNil(store.state.lastClosedWindow)
   }
 
+  @MainActor
+  func testFolderSurvivesImmediateCloseDockReopenAndColdLaunch() throws {
+    let fixture = SessionFixture()
+    let folder = FileManager.default.temporaryDirectory
+      .appendingPathComponent("工作区 \(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let path = folder.standardizedFileURL.path
+    let coordinator = WindowCoordinator()
+    coordinator.snapshotStore = fixture.snapshotStore
+    coordinator.requestSceneCreation = { _ in }
+    let window = fixture.registerWindow(in: coordinator)
+    window.workspaceStore.onOpenFolder?(folder)
+    // Stay on the main actor until close. The background file tree cannot have arrived yet.
+    XCTAssertNil(window.workspaceStore.root)
+    XCTAssertNotNil(fixture.snapshotStore.state.bookmarks[path])
+    window.flush()
+    coordinator.unregister(window)
+    XCTAssertEqual(fixture.reloaded().state.lastClosedWindow, .workspace(rootPath: path))
+    // A change delivered after the last close must not publish an empty window list.
+    window.workspaceStore.onStateChange?()
+    XCTAssertEqual(fixture.snapshotStore.state.lastClosedWindow, .workspace(rootPath: path))
+    coordinator.reviveWindowIfWindowless()
+    let request = try XCTUnwrap(coordinator.takePendingRequest())
+    XCTAssertEqual(request, .restoreWorkspace(rootPath: path))
+    let reopened = fixture.registerWindow(in: coordinator)
+    reopened.apply(request)
+    XCTAssertEqual(reopened.stateStore.currentRootPath, path)
+    coordinator.prepareForTermination()
+    let cold = fixture.reloaded()
+    XCTAssertEqual(cold.windowsToRestore(), [.workspace(rootPath: path)])
+    let state = WorkspaceStateStore(snapshotStore: cold)
+    state.restoreWorkspace(into: WorkspaceStore(), rootPath: path)
+    XCTAssertEqual(state.currentRootPath, path)
+  }
+
+  @MainActor
+  func testScannedWorkspaceRestoresTabsAfterClosingLastWindowThenQuitting() async throws {
+    let fixture = SessionFixture()
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let folder = root.appendingPathComponent("data", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let file = root.appendingPathComponent("报告.md")
+    let csv = folder.appendingPathComponent("results.csv")
+    try Data("note".utf8).write(to: file)
+    try Data("score\n2".utf8).write(to: csv)
+    let coordinator = WindowCoordinator()
+    coordinator.snapshotStore = fixture.snapshotStore
+    let window = fixture.registerWindow(in: coordinator)
+    window.workspaceStore.onOpenFolder?(root)
+    for _ in 0..<200 where window.workspaceStore.isLoading {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(window.workspaceStore.root?.id.path, root.path)
+    window.tabStore.open(url: file)
+    window.tabStore.open(url: csv)
+    window.workspaceStore.toggleFolderCollapsed(folder)
+    window.flush()
+    coordinator.unregister(window)
+    coordinator.prepareForTermination()
+    fixture.snapshotStore.flush()
+    let cold = fixture.reloaded()
+    let path = root.standardizedFileURL.path
+    XCTAssertEqual(cold.windowsToRestore(), [.workspace(rootPath: path)])
+    let next = WindowCoordinator()
+    next.snapshotStore = cold
+    let restored = fixture.registerWindow(in: next)
+    restored.apply(try XCTUnwrap(next.windowRestorationRequests().first))
+    let workspace = restored.workspaceStore
+    let tabs = restored.tabStore
+    for _ in 0..<200 where workspace.isLoading {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(restored.stateStore.currentRootPath, path)
+    XCTAssertEqual(workspace.selection?.id.path, csv.path)
+    XCTAssertEqual(tabs.activeGroup.tabs.compactMap { $0.url?.path }, [file.path, csv.path])
+    XCTAssertEqual(tabs.activeGroup.activeTab?.kind, .csv)
+    XCTAssertEqual(workspace.collapsedFolders.map(\.path), [folder.path])
+  }
+
   /// 窗口 session 工装：共享快照存储 + 内存密钥 + 临时全局会话目录（不碰用户真实数据）
   @MainActor
   private final class SessionFixture {
@@ -461,10 +543,22 @@ final class WindowCoordinatorTests: XCTestCase {
       defaults.removePersistentDomain(forName: suiteName)
     }
 
+    func registerWindow(in coordinator: WindowCoordinator) -> WindowSession {
+      let session = makeSession(root: nil, using: coordinator.snapshotStore)
+      coordinator.register(session)
+      session.coordinator = coordinator
+      session.wireUp(recentsStore: RecentFilesStore(defaults: defaults), favoritesStore: FavoritesStore(defaults: defaults))
+      return session
+    }
+
+    func reloaded() -> WorkspaceSnapshotStore {
+      WorkspaceSnapshotStore(defaults: defaults)
+    }
+
     /// 建一个窗口 session；root 为 nil = 单文件窗口（无工作区）
-    func makeSession(root: String?) -> WindowSession {
+    func makeSession(root: String?, using store: WorkspaceSnapshotStore? = nil) -> WindowSession {
       let session = WindowSession(
-        snapshotStore: snapshotStore,
+        snapshotStore: store ?? snapshotStore,
         aiSettings: aiSettings,
         aiKeys: aiKeys,
         aiSessions: aiSessions

@@ -48,7 +48,10 @@ final class TabStore: ObservableObject {
     groups.first { $0.id == activeGroupID } ?? groups[0]
   }
 
-  /// 激活组的激活 md 标签编辑状态（工具栏/大纲/状态栏的数据源）
+  /// 保存和关闭共用文本状态，Markdown 专用命令仍只使用 activeEditorStore。
+  var activeCSVStore: EditorStore? { activeGroup.activeCSVStore }
+  var activeTextStore: EditorStore? { activeEditorStore ?? activeCSVStore }
+
   var activeEditorStore: EditorStore? {
     activeGroup.activeEditorStore
   }
@@ -195,7 +198,9 @@ final class TabStore: ObservableObject {
       let group = makeGroup()
       for state in states {
         let url = state.path.map { URL(fileURLWithPath: $0) }
-        let kind = FileNode.Kind(rawValue: state.kind) ?? .markdown
+        let saved = FileNode.Kind(rawValue: state.kind) ?? .markdown
+        // Older builds persisted CSV tabs as unsupported files.
+        let kind = url.map { FileNode.kind(for: $0, isDirectory: false) } ?? saved
         let tab = EditorTab(url: url, kind: kind)
         // 动作阶段预建编辑状态（body 只读已建好的 store，不在视图更新途中创建）
         group.prepareStore(for: tab)

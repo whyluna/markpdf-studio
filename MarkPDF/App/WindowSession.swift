@@ -68,7 +68,9 @@ final class WindowSession: ObservableObject, Identifiable {
   /// 就地打开工作区（空窗口或新窗口领到 .workspace 任务时）
   func openWorkspaceInPlace(_ folder: URL) {
     // Keep unsaved editors alive in their own window.
-    if tabStore.groups.contains(where: { $0.editorStores.values.contains(where: { $0.hasUnsavedChanges }) }),
+    if tabStore.groups.contains(where: { group in
+      group.activeCSVStore?.csvSession.editing == true || group.editorStores.values.contains(where: { $0.hasUnsavedChanges })
+    }),
       let coordinator {
       coordinator.requestWindow(.workspace(folder))
       return
@@ -184,6 +186,13 @@ final class WindowSession: ObservableObject, Identifiable {
         collapsedFolders: self.workspaceStore.collapsedFolders,
         aiAssistantVisible: self.workspaceStore.isAIAssistantPresented
       )
+      // 恢复标签时文件树通常还在后台扫描，根节点首次到达后补选当前文件。
+      if self.workspaceStore.isLoading, let root = self.workspaceStore.root,
+        root.id.standardizedFileURL.path == self.stateStore.currentRootPath,
+        let url = self.tabStore.activeGroup.activeTab?.url
+      {
+        self.workspaceStore.selection = root.find(url)
+      }
       // 反链解析所需根目录（纯赋值，折叠态变化时同值覆盖无副作用）；
       // 重扫已分流到 onMarkdownFilesChange，自动保存/折叠不再全量重读 md
       self.backlinksStore.setWorkspaceRoot(self.workspaceStore.root?.id)

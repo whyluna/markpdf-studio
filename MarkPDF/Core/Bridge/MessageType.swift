@@ -37,6 +37,16 @@ enum BridgeMessageType: String {
   case cursor = "editor.cursor"
   /// 粘贴/拖拽图片存盘请求（FR-2.5；带 id 请求-响应，应答 {path} 或 {error}）
   case saveImage = "editor.saveImage"
+  case previewImages = "editor.previewImages"
+  case closeImagePreview = "editor.closeImagePreview"
+  case imageMenu = "editor.imageMenu"
+  case imageGesture = "editor.imageGesture"
+  case tableRequest = "editor.tableRequest"
+  case csvState = "editor.csvState"
+  case csvFocus = "editor.csvFocus"
+  case csvZoom = "editor.csvZoom"
+  case csvCommand = "editor.csvCommand"
+  case csvCopy = "editor.csvCopy"
   /// 导出 HTML 请求（FR-2.9；带 id 请求-响应，应答 {title, html}）
   case exportImage = "editor.exportImage"
   case exportHTML = "editor.exportHTML"

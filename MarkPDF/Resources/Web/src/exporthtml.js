@@ -160,6 +160,12 @@ async function prepareExport(root) {
   if (root.querySelector(".cm-image-broken")) throw Error("Missing image");
   // Transform a detached clone. The active CodeMirror observer must never see these edits.
   const copy = root.cloneNode(true);
+  for (const frame of copy.querySelectorAll(".cm-image-frame")) {
+    const img = frame.querySelector("img");
+    if (!img) throw Error("Missing image");
+    for (const name of ["tabindex", "role", "aria-label", "title", "draggable"]) img.removeAttribute(name);
+    frame.replaceWith(img);
+  }
   const lineIDs = new Map();
   const ids = new Set();
   for (const a of copy.querySelectorAll("[data-anchor]")) {

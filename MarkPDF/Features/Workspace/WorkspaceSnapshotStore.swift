@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// 工作区快照的单一所有者（v1.5 多窗口）：Snapshot + UserDefaults + 防抖落盘。
 /// App 级单实例，各窗口的 WorkspaceStateStore（facade）共享读写——
@@ -89,7 +90,18 @@ final class WorkspaceSnapshotStore: ObservableObject {
   /// 当前状态（facade 增量更新后调 schedulePersist）
   var state: Snapshot
 
-  init(defaults: UserDefaults = .standard) {
+  // A folder selected in this process may still be accessible even when the
+  // system cannot issue a persistent bookmark. Never persist these URLs as grants.
+  private(set) var sessionFolders: [String: URL] = [:]
+  private let makeFolderBookmark: (URL) throws -> Data
+
+  init(
+    defaults: UserDefaults = .standard,
+    makeFolderBookmark: @escaping (URL) throws -> Data = {
+      try $0.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+    }
+  ) {
+    self.makeFolderBookmark = makeFolderBookmark
     self.defaults = defaults
     if let data = defaults.data(forKey: Self.defaultsKey),
       let decoded = try? JSONDecoder().decode(Snapshot.self, from: data)
@@ -98,6 +110,19 @@ final class WorkspaceSnapshotStore: ObservableObject {
     } else {
       state = Snapshot()
     }
+  }
+
+  /// Capture the original user-selected URL before the asynchronous tree scan.
+  /// A failed refresh must not destroy an existing valid bookmark.
+  func rememberFolder(_ url: URL, for path: String) {
+    do {
+      state.bookmarks[path] = try makeFolderBookmark(url)
+      sessionFolders[path] = nil
+    } catch {
+      sessionFolders[path] = url
+      Logger.workspace.error("无法保存工作区授权: \(error.localizedDescription, privacy: .private)")
+    }
+    schedulePersist()
   }
 
   func schedulePersist() {
@@ -137,7 +162,7 @@ final class WorkspaceSnapshotStore: ObservableObject {
 
   /// 启动优先恢复仍开着的窗口，无活窗时恢复刚关闭的最后一窗。
   /// 旧快照没有 openWindows 时沿用原工作区恢复逻辑。
-  /// 只保留仍有对应书签的项目，同一工作区/文件不重复开窗。
+  /// 明确记录的工作区即使丢失书签也要保留重新授权入口，不能回退到无关的旧目录。
   func windowsToRestore() -> [OpenWindowState] {
     if let openWindows = state.openWindows {
       let windows = openWindows.isEmpty ? [state.lastClosedWindow].compactMap { $0 } : openWindows
@@ -145,7 +170,8 @@ final class WorkspaceSnapshotStore: ObservableObject {
       return windows.filter { window in
         switch window {
         case .workspace(let rootPath):
-          return state.bookmarks[rootPath] != nil && seen.insert("w:" + rootPath).inserted
+          guard state.bookmarks[rootPath] != nil || state.workspaces[rootPath] != nil else { return false }
+          return seen.insert("w:" + rootPath).inserted
         case .standaloneFile(let path):
           return state.fileBookmarks[path] != nil && seen.insert("f:" + path).inserted
         }

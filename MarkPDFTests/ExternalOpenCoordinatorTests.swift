@@ -111,8 +111,11 @@ final class ExternalOpenCoordinatorTests: XCTestCase {
       ExternalOpenCoordinator.shouldHandle(URL(fileURLWithPath: "/a/b.pdf"), isDirectory: false))
     XCTAssertTrue(
       ExternalOpenCoordinator.shouldHandle(URL(fileURLWithPath: "/a/b.png"), isDirectory: false))
+    for ext in TableFile.extensions {
+      XCTAssertTrue(ExternalOpenCoordinator.shouldHandle(URL(fileURLWithPath: "/a/b.\(ext)"), isDirectory: false))
+    }
     XCTAssertFalse(
-      ExternalOpenCoordinator.shouldHandle(URL(fileURLWithPath: "/a/b.txt"), isDirectory: false),
+      ExternalOpenCoordinator.shouldHandle(URL(fileURLWithPath: "/a/b.bin"), isDirectory: false),
       "白名单外类型直接忽略")
     XCTAssertFalse(
       ExternalOpenCoordinator.shouldHandle(URL(fileURLWithPath: "/a/b"), isDirectory: true),

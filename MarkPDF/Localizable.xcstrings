@@ -1,6 +1,54 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "%@ · %lld 行 × %lld 列" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%@ · %lld rows × %lld columns" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "%@ · %lld 行 × %lld 列" } }
+      }
+    },
+    "无法读取数据表，请检查文件编码。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Cannot read the table. Check the file encoding." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "无法读取数据表，请检查文件编码。" } }
+      }
+    },
+    "设为工作区后，可以浏览同一文件夹下的报告和数据表，并授权保存数据表更改。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Set this folder as your workspace to browse reports and tables and allow table files to be saved." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "设为工作区后，可以浏览同一文件夹下的报告和数据表，并授权保存数据表更改。" } }
+      }
+    },
+    "无法恢复工作区「%@」，请重新选择文件夹。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Select the folder again to restore the workspace “%@”." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "无法恢复工作区「%@」，请重新选择文件夹。" } }
+      }
+    },
+    "重新选择文件夹…" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Select Folder Again…" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "重新选择文件夹…" } }
+      }
+    },
+    "正在编辑" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Editing" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "正在编辑" } }
+      }
+    },
+    "复制图片" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Copy Image" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "复制图片" } }
+      }
+    },
+    "复制路径" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Copy Path" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "复制路径" } }
+      }
+    },
     "目录" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Contents" } },

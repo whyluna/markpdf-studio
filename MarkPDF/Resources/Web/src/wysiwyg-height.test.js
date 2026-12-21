@@ -68,7 +68,7 @@ describe("ImageWidget", () => {
     const w = new ImageWidget("markpdf-file:///a.png", "alt");
     let measured = 0;
     const view = { requestMeasure: () => measured++, dispatch() {}, posAtDOM: () => 0 };
-    const el = w.toDOM(view);
+    const el = w.toDOM(view).querySelector("img");
     expect(el.tagName).toBe("IMG");
     el.onload();
     expect(measured).toBe(1);
